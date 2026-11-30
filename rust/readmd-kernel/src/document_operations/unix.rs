@@ -171,7 +171,20 @@ impl Directory {
                 libc::RENAME_NOREPLACE,
             )
         };
-        #[cfg(target_os = "macos")]
+        // Bionic only exports renameat2 on newer API levels. Calling the
+        // kernel directly preserves no-replace semantics on older devices.
+        #[cfg(target_os = "android")]
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                self.file().as_raw_fd(),
+                source.as_ptr(),
+                self.file().as_raw_fd(),
+                target.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let result = unsafe {
             libc::renameatx_np(
                 self.file().as_raw_fd(),

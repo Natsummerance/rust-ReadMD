@@ -26,10 +26,10 @@ pub(crate) mod refactor_windows;
 #[cfg(windows)]
 #[path = "document_operations/refactor_path_checks.rs"]
 mod refactor_path_checks;
-#[cfg(all(unix, any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(unix, any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "android")))]
 #[path = "document_operations/unix.rs"]
 mod native;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "ios", target_os = "android")))]
 #[path = "document_operations/unsupported.rs"]
 mod native;
 

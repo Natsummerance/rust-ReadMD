@@ -516,10 +516,12 @@ fn accept_loop(listener: TcpListener, app: Arc<App>) {
 fn handle_connection(stream: TcpStream, app: Arc<App>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-    let peer_is_loopback = stream
-        .peer_addr()
-        .map(|a| a.ip().is_loopback())
-        .unwrap_or(false);
+    // Validate the Host port against this socket, including embedded mobile
+    // listeners which do not own the desktop single-instance control port.
+    let local_port = match stream.local_addr() {
+        Ok(address) => address.port(),
+        Err(_) => return,
+    };
     let cloned = match stream.try_clone() {
         Ok(c) => c,
         Err(_) => return,
@@ -533,7 +535,7 @@ fn handle_connection(stream: TcpStream, app: Arc<App>) {
         };
         if req.method == "POST" && matches!(req.path.trim_end_matches('/'), "/api/ai/complete" | "/api/ai/chat")
             && req.header("accept").is_some_and(|s| s.contains("text/event-stream")) {
-            if let Err(error) = authorize(&app,&req,peer_is_loopback) {
+            if let Err(error) = authorize(&app,&req,local_port) {
                 let _ = write_response(&mut writer,&error_response(error),false,false);
             } else {
                 let _ = writer.set_write_timeout(Some(Duration::from_secs(5)));
@@ -551,8 +553,8 @@ fn handle_connection(stream: TcpStream, app: Arc<App>) {
         // SSE, while retaining the ordinary guarded dispatch and response.
         let dispatched=if let Some(peer)=ai_peer.as_ref(){
             let lost=peer.lost.clone();let inherited=crate::speech::cancellation_check();
-            crate::speech::with_cancel(Arc::new(move||lost.load(Ordering::Acquire)||inherited()),||dispatch_guarded(&app,&req,peer_is_loopback))
-        }else{dispatch_guarded(&app,&req,peer_is_loopback)};
+            crate::speech::with_cancel(Arc::new(move||lost.load(Ordering::Acquire)||inherited()),||dispatch_guarded(&app,&req,local_port))
+        }else{dispatch_guarded(&app,&req,local_port)};
         if ai_peer.is_some(){drop(ai_peer);let _=writer.set_read_timeout(Some(Duration::from_secs(60)));}
         let res = match dispatched {
             Ok(res) => res,
@@ -579,9 +581,9 @@ fn handle_connection(stream: TcpStream, app: Arc<App>) {
 /// message only, never the request body) and turned into a structured
 /// `500 {ok:false, error_code:"internal_error"}`.  `Err` tells the caller to
 /// close the connection after writing the response.
-fn dispatch_guarded(app: &Arc<App>, req: &Request, peer_is_loopback: bool) -> Result<Response, Response> {
+fn dispatch_guarded(app: &Arc<App>, req: &Request, local_port: u16) -> Result<Response, Response> {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        dispatch(app, req, peer_is_loopback)
+        dispatch_at_port(app, req, local_port)
     }));
     match outcome {
         Ok(res) => Ok(res),
@@ -1007,7 +1009,7 @@ pub fn call_in_process(app: &Arc<App>, method: &str, target: &str, body: Option<
         headers,
         body: bytes,
     };
-    let res = match dispatch_guarded(app, &req, true) {
+    let res = match dispatch_guarded(app, &req, bound_port()) {
         Ok(r) | Err(r) => r,
     };
     let value = serde_json::from_slice::<Value>(&res.body)
@@ -1015,10 +1017,15 @@ pub fn call_in_process(app: &Arc<App>, method: &str, target: &str, body: Option<
     (res.status, value)
 }
 
-fn dispatch(app: &Arc<App>, req: &Request, peer_is_loopback: bool) -> Response {
-    crate::ocr_portable::with_paths(&app.paths,||dispatch_with_profile(app,req,peer_is_loopback))
+#[cfg(test)]
+fn dispatch(app: &Arc<App>, req: &Request, _peer_is_loopback: bool) -> Response {
+    dispatch_at_port(app, req, bound_port())
 }
-fn dispatch_with_profile(app: &Arc<App>, req: &Request, peer_is_loopback: bool) -> Response {
+
+fn dispatch_at_port(app: &Arc<App>, req: &Request, local_port: u16) -> Response {
+    crate::ocr_portable::with_paths(&app.paths,||dispatch_with_profile(app,req,local_port))
+}
+fn dispatch_with_profile(app: &Arc<App>, req: &Request, local_port: u16) -> Response {
     if req.method == "OPTIONS" {
         // `readmd.py` defines no `do_OPTIONS` and sends no `Access-Control-*`
         // header anywhere (`Handler._send`, `readmd.py:1397-1412`), so
@@ -1033,7 +1040,7 @@ fn dispatch_with_profile(app: &Arc<App>, req: &Request, peer_is_loopback: bool) 
             Err(err) => error_response(err),
         };
     }
-    if let Err(err) = authorize(app, req, peer_is_loopback) {
+    if let Err(err) = authorize(app, req, local_port) {
         return error_response(err);
     }
     if let Some(stripped) = req.path.strip_suffix('/') {
@@ -1486,8 +1493,8 @@ fn pending_feature(path: &str) -> Option<String> {
 // header.  Every refusal is `_send(403, 'text/plain; charset=utf-8',
 // b'forbidden')`.
 
-fn authorize(app: &Arc<App>, req: &Request, peer_is_loopback: bool) -> ApiResult<()> {
-    let local = local_host_authorized(req);
+fn authorize(app: &Arc<App>, req: &Request, local_port: u16) -> ApiResult<()> {
+    let local = local_host_authorized(req, local_port);
     if is_api_path(&req.path) && !local {
         return Err(ApiError::plain_text(403, "forbidden"));
     }
@@ -1508,17 +1515,16 @@ fn authorize(app: &Arc<App>, req: &Request, peer_is_loopback: bool) -> ApiResult
     if requires_token() && !env_token_authorized(app, req) {
         return Err(ApiError::plain_text(403, "forbidden"));
     }
-    let _ = peer_is_loopback;
     Ok(())
 }
 
 /// `Handler._local_host_authorized` (`readmd.py:1146`): the `Host` header must
 /// name a loopback name and, when it carries a port, that exact port.  A LAN
 /// share runs on its own socket, so `LAN_TOKEN` is never set for this server.
-fn local_host_authorized(req: &Request) -> bool {
+fn local_host_authorized(req: &Request, local_port: u16) -> bool {
     let (host, port) = split_authority(req.header("host").unwrap_or(""));
     matches!(host, "127.0.0.1" | "localhost" | "::1")
-        && port.map(|p| p == bound_port()).unwrap_or(true)
+        && port.map(|p| p == local_port).unwrap_or(true)
 }
 
 /// `Handler._post_origin_authorized` (`readmd.py:1154`).
@@ -3820,6 +3826,10 @@ pub fn start_embedded(app: Arc<App>) -> std::io::Result<EmbeddedServer> {
         while !flag.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    // Darwin inherits O_NONBLOCK from the listener. The connection
+                    // worker uses blocking reads and write_all, including large assets.
+                    if stream.set_nonblocking(false).is_err() { continue; }
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
                     let app = app.clone();
                     let _ = std::thread::Builder::new().name("readmd-mobile-conn".into()).spawn(move || handle_connection(stream, app));
                 }

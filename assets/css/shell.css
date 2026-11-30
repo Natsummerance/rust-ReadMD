@@ -345,6 +345,26 @@ body.shell-single-chrome.zen-mode #document-column { border-block-start: 0; }
   body.shell-single-chrome #toolbar { gap: 0; }
   body.shell-single-chrome #toolbar #doc-tabs-new { display: none; }
 }
+/* On phones the drawer overlays the document, including in landscape. */
+#side-backdrop { display: none; }
+@media screen and (pointer: coarse) and (max-width: 700px),
+       screen and (pointer: coarse) and (max-height: 500px) {
+  body.shell-single-chrome #side-rail {
+    position: absolute; inset-block: 0; inset-inline-start: 0;
+    z-index: var(--z-dropdown); overscroll-behavior: contain;
+  }
+  body.shell-single-chrome #layout:has(> #side.hidden) > #side-rail { display: none; }
+  body.shell-single-chrome #side {
+    position: absolute; inset-block: 0; inset-inline: var(--shell-rail-width) auto;
+    width: min(280px, calc(100% - var(--shell-rail-width) - 44px));
+    z-index: var(--z-dropdown);
+  }
+  body.shell-single-chrome #side:not(.hidden) ~ #side-backdrop {
+    display: block; position: absolute; inset: 0; z-index: calc(var(--z-dropdown) - 1);
+    border: 0; border-radius: 0; background: rgb(0 0 0 / 22%); touch-action: manipulation;
+  }
+  body.shell-single-chrome #window-controls, body.shell-single-chrome .window-resize-edge { display: none; }
+}
 body.shell-single-chrome.zen-mode #app-titlebar {
   position: fixed; inset: 0 0 auto; transform: translateY(-100%); transition: transform .22s ease;
 }

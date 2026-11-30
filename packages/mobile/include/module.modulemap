@@ -1,0 +1,4 @@
+module ReadMDKernel {
+    header "readmd_kernel.h"
+    export *
+}

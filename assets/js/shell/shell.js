@@ -286,6 +286,13 @@ function initSingleChromeNavigation() {
   if (!side || !rail || rail.dataset.bound) return;
   rail.dataset.bound = 'true';
   $('btn-toc').addEventListener('click', () => toggleSide());
+  $('side-backdrop').addEventListener('click', () => closeSide({ restoreFocus: true }));
+  // Selecting a destination returns phone readers to the page. Folder
+  // disclosure, recent-file removal and desktop navigation stay in place.
+  side.addEventListener('click', event => {
+    if (event.target.closest('#toc-list a[data-heading-id], #file-list [data-file-path], #side-recent-list .recent-card-btn:not([aria-disabled="true"])')
+        && $('side-backdrop').getClientRects().length) closeSide();
+  }, true);
   $('doc-tabs-new').addEventListener('click', () => newDocument());
   const buttons = [...rail.querySelectorAll('[data-side-view]')];
   for (const button of buttons) button.addEventListener('click', () => {
