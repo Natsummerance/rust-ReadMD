@@ -27,18 +27,21 @@ function row(role = 'sender', extra = {}) {
     invitation: clone(invitation), document: null, receive_pending: false, pending_returns: [], pending_sends: [], retained: true, listening: true, ...extra };
 }
 function element(tag = 'div') {
-  const attrs = new Map(), classes = new Set(), handlers = new Map();
-  return { tagName: tag.toUpperCase(), dataset: {}, children: [], value: '', textContent: '', disabled: false, hidden: false, checked: false,
+  const attrs = new Map(), classes = new Set(), handlers = new Map(), properties = new Map();
+  return { tagName: tag.toUpperCase(), dataset: {}, children: [], value: '', textContent: '', disabled: false, hidden: false, checked: false, open: false,
+    style: { getPropertyValue: name => properties.get(name) || '', setProperty: (name, value) => properties.set(name, value) },
     classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name), toggle(name, on) { if (on === undefined) on = !classes.has(name); on ? classes.add(name) : classes.delete(name); return on; } },
     setAttribute(name, value) { attrs.set(name, String(value)); }, getAttribute: name => attrs.get(name),
     addEventListener(type, fn) { if (!handlers.has(type)) handlers.set(type, []); handlers.get(type).push(fn); },
-    async emit(type) { for (const fn of handlers.get(type) || []) await fn({ target: this }); },
+    async emit(type, fields = {}) { let result; for (const fn of handlers.get(type) || []) result = await fn({ target: this, currentTarget: this, type, isTrusted: false, ...fields }); return result; },
     appendChild(child) { this.children.push(child); return child; }, replaceChildren(...children) { this.children = children; },
     querySelector(selector) { return selector === 'span' ? this.children.find(el => el.tagName === 'SPAN') : null; }, querySelectorAll() { return []; }, focus() {}, select() {},
+    scrolls: [], scrollIntoView(options) { this.scrolls.push(clone(options)); },
   };
 }
 async function fixture(options = {}) {
-  const calls = [], nodes = new Map(), timers = new Map(), listeners = new Map(); let timerId = 0;
+  const calls = [], nodes = new Map(), timers = new Map(), listeners = new Map(), frames = new Map(), viewportListeners = new Map(); let timerId = 0, frameId = 0;
+  const viewport = options.viewport ? { ...options.viewport, addEventListener(type, fn) { viewportListeners.set(type, fn); } } : undefined;
   const modalHtml = html.slice(html.indexOf('<div id="handoff-modal"'), html.indexOf('<div id="url-modal"'));
   const translated = [], labeled = [];
   for (const match of modalHtml.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/gi)) {
@@ -60,8 +63,21 @@ async function fixture(options = {}) {
   const snapshots = new Map([[initial, { document_id: 'source-review', generation: 2, review_revision: 4, revision: 'd'.repeat(64), content: editor.replace(/\r\n?/g, '\n'), changes: [], ...(options.review || {}) }]]);
   const records = new Map((options.rows || []).map(value => [value.transfer_id, clone(value)]));
   const response = (data, ok = true) => ({ ok, status: ok ? 200 : 409, json: async () => clone(data) });
-  const document = { readyState: 'complete', getElementById: id => nodes.get(id) || null, createElement: element, addEventListener() {} };
+  const document = { readyState: 'complete', activeElement: null, getElementById: id => nodes.get(id) || null, createElement: element, addEventListener() {} };
+  for (const node of nodes.values()) {
+    node.focusCount = 0; node.blurCount = 0;
+    node.focus = () => {
+      if (document.activeElement === node) return;
+      document.activeElement?.blur(); document.activeElement = node; ++node.focusCount; void node.emit('focus');
+    };
+    node.blur = () => {
+      if (document.activeElement !== node) return;
+      document.activeElement = null; ++node.blurCount; void node.emit('blur');
+    };
+  }
   const window = {
+    visualViewport: viewport,
+    requestAnimationFrame(fn) { const id = ++frameId; frames.set(id, fn); return id; }, cancelAnimationFrame: id => frames.delete(id),
     crypto: { randomUUID, getRandomValues: bytes => randomFillSync(bytes) },
     i18n: { currentLang: options.language || 'zh-CN', t: key => key },
     ReadMDModal: { open(id) { nodes.get(id).classList.remove('hidden'); }, close(id) { nodes.get(id).classList.add('hidden'); } },
@@ -105,7 +121,10 @@ async function fixture(options = {}) {
     state.tabs.push(tab); state.activeTabId = tab.id; state.editing = false;
     snapshots.set(tab, { document_id: tab.id, generation: 1, review_revision: 1, changes: [], content: tab.content });
   }
-  const api = { calls, nodes, state, initial, snapshots, records, window, current, setContent(value) { editor = value; },
+  const api = { calls, nodes, state, initial, snapshots, records, window, document, current, viewport, frames, setContent(value) { editor = value; },
+    viewportEvent(type, bounds = {}) { Object.assign(viewport, bounds); viewportListeners.get(type)?.(); },
+    windowEvent(type) { listeners.get(type)?.(); },
+    async frame() { const pending = [...frames]; frames.clear(); for (const [, fn] of pending) fn(); await turn(); },
     action: name => calls.filter(call => call.kind === 'api' && call.body.action === name), text: id => nodes.get('handoff-' + id).textContent,
     async select(id = ID) { nodes.get('handoff-transfers').value = id; await nodes.get('handoff-transfers').emit('change'); await turn(); },
     async tick() { for (const fn of timers.values()) await fn(); await turn(); },
@@ -334,4 +353,220 @@ test('markup has one guarded sidebar entry, named controls and a modal without a
   assert(!source.includes("request('save'")); assert(!source.includes("action: 'resolve'"));
   const css = fs.readFileSync(path.join(__dirname, '../assets/css/mobile-handoff.css'), 'utf8');
   assert(!css.includes('min-height: 40px')); assert.match(css, /\.handoff-check\s*\{[^}]*min-height: 44px/); assert.match(css, /\.handoff-check input\s*\{[^}]*width: 18px/);
+});
+
+test('Join uses one persistent footer action while invitation content stays in the scrolling body', async () => {
+  const a = await fixture(); await a.handoff.open();
+  const button = a.nodes.get('handoff-join'), panel = a.nodes.get('handoff-join-panel'), input = a.nodes.get('handoff-join-input');
+  assert.equal(button.hidden, true);
+  panel.open = true; await panel.emit('toggle'); assert.equal(button.hidden, false); assert.equal(button.disabled, true);
+  input.value = inviteText(); input.focus(); await input.emit('input'); assert.equal(button.disabled, false);
+  panel.open = false; await panel.emit('toggle'); assert.equal(button.hidden, true); assert.equal(input.value, inviteText());
+  panel.open = true; await panel.emit('toggle'); assert.equal(button.hidden, false); assert.equal(a.document.activeElement, input);
+  const modal = html.slice(html.indexOf('<div id="handoff-modal"'), html.indexOf('<div id="url-modal"'));
+  assert.equal((modal.match(/id="handoff-join"/g) || []).length, 1);
+  assert.match(modal, /<footer class="handoff-footer">[\s\S]*id="handoff-join"[\s\S]*<\/footer>/);
+  const css = fs.readFileSync(path.join(__dirname, '../assets/css/mobile-handoff.css'), 'utf8');
+  assert.match(css, /\.handoff-body\s*\{[^}]*flex: 1 1 auto;[^}]*overflow: auto;[^}]*min-height: 0/);
+  assert.match(css, /\.handoff-head, \.handoff-footer\s*\{[^}]*flex: none/);
+  assert.match(css, /@media \(max-width: 540px\)[\s\S]*:is\(textarea, select\)\s*\{\s*font-size: max\(16px, 1rem\)/);
+});
+
+test('visible viewport resize and pan fit the handoff overlay without touching focused composing input', async () => {
+  const a = await fixture({ viewport: { width: 375, height: 700, offsetTop: 0, offsetLeft: 0 } }); await a.handoff.open();
+  const modal = a.nodes.get('handoff-modal'), input = a.nodes.get('handoff-join-input');
+  const panel = a.nodes.get('handoff-join-panel'); panel.open = true; await panel.emit('toggle');
+  input.value = 'READMD1:中文正在输入'; input.selectionStart = 9; input.selectionEnd = 13; input.focus();
+  await input.emit('compositionstart'); await input.emit('input', { isComposing: true });
+  const before = a.calls.length;
+  a.viewportEvent('resize', { height: 358 }); a.viewportEvent('scroll', { offsetTop: 121 });
+  assert.equal(a.frames.size, 1, 'keyboard resize and native panning share one layout frame'); await a.frame();
+  assert.equal(modal.style.getPropertyValue('--handoff-viewport-width'), '375px');
+  assert.equal(modal.style.getPropertyValue('--handoff-viewport-height'), '358px');
+  assert.equal(modal.style.getPropertyValue('--handoff-viewport-top'), '121px');
+  assert.equal(modal.style.getPropertyValue('--handoff-viewport-left'), '0px');
+  assert.equal(a.document.activeElement, input); assert.equal(input.value, 'READMD1:中文正在输入');
+  assert.equal(input.selectionStart, 9); assert.equal(input.selectionEnd, 13); assert.equal(a.calls.length, before);
+  assert.equal(a.nodes.get('handoff-join').hidden, false);
+  await input.emit('compositionend');
+});
+
+test('keyboard dismissal, rotation and pinch panning use the latest viewport without disabling zoom', async () => {
+  const a = await fixture({ viewport: { width: 375, height: 358, offsetTop: 121, offsetLeft: 0 } }); await a.handoff.open();
+  const style = a.nodes.get('handoff-modal').style;
+  a.viewportEvent('resize', { width: 281.25, height: 260, scale: 1.333 }); a.viewportEvent('scroll', { offsetLeft: 30.5 }); await a.frame();
+  assert.equal(style.getPropertyValue('--handoff-viewport-width'), '281.25px'); assert.equal(style.getPropertyValue('--handoff-viewport-left'), '30.5px');
+  a.viewportEvent('resize', { width: 812, height: 375, offsetTop: 0, offsetLeft: 0, scale: 1 }); await a.frame();
+  assert.equal(style.getPropertyValue('--handoff-viewport-width'), '812px'); assert.equal(style.getPropertyValue('--handoff-viewport-height'), '375px');
+  a.viewportEvent('resize', { width: 375, height: 700 }); await a.frame();
+  assert.equal(style.getPropertyValue('--handoff-viewport-height'), '700px'); assert.equal(style.getPropertyValue('--handoff-viewport-top'), '0px');
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
+});
+
+test('invalid viewport samples cannot collapse the panel, and rubber-band offsets stay on screen', async () => {
+  const a = await fixture({ viewport: { width: 375, height: 358, offsetTop: 0, offsetLeft: 0 } }); await a.handoff.open();
+  const style = a.nodes.get('handoff-modal').style;
+  for (const height of [0, -1, NaN, Infinity]) { a.viewportEvent('resize', { height }); await a.frame(); assert.equal(style.getPropertyValue('--handoff-viewport-height'), '358px'); }
+  a.viewportEvent('scroll', { height: 358, offsetTop: -12, offsetLeft: -2 }); await a.frame();
+  assert.equal(style.getPropertyValue('--handoff-viewport-top'), '0px'); assert.equal(style.getPropertyValue('--handoff-viewport-left'), '0px');
+});
+
+test('closing cancels pending viewport work and reopening samples fresh bounds without global style changes', async () => {
+  const a = await fixture({ viewport: { width: 375, height: 700, offsetTop: 0, offsetLeft: 0 } }); await a.handoff.open();
+  const style = a.nodes.get('handoff-modal').style;
+  a.viewportEvent('resize', { height: 358 }); assert.equal(a.frames.size, 1);
+  a.handoff.close(); assert.equal(a.frames.size, 0); await a.frame();
+  assert.equal(style.getPropertyValue('--handoff-viewport-height'), '700px');
+  a.viewportEvent('scroll', { height: 500, offsetTop: 20 }); assert.equal(a.frames.size, 0);
+  await a.handoff.open(); assert.equal(style.getPropertyValue('--handoff-viewport-height'), '500px'); assert.equal(style.getPropertyValue('--handoff-viewport-top'), '20px');
+  assert.equal(a.nodes.get('btn-mobile-handoff').style.getPropertyValue('--handoff-viewport-height'), '');
+});
+
+test('desktop without VisualViewport retains CSS fallback and can connect using the same footer button', async () => {
+  const a = await fixture({ language: 'en' }); await a.handoff.open();
+  a.windowEvent('resize'); await a.frame();
+  assert.equal(a.nodes.get('handoff-modal').style.getPropertyValue('--handoff-viewport-height'), '');
+  const panel = a.nodes.get('handoff-join-panel'), input = a.nodes.get('handoff-join-input');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); await input.emit('input');
+  assert.equal(a.nodes.get('handoff-join').hidden, false); assert.equal(a.nodes.get('handoff-join').disabled, false);
+  await a.nodes.get('handoff-join').emit('click', { isTrusted: true }); assert.equal(a.action('join').length, 1); assert.equal(input.value, inviteText());
+  assert.equal(a.nodes.get('handoff-join').hidden, true); assert.equal(a.nodes.get('handoff-join').textContent, 'Connect');
+});
+
+test('keyboard resize during a pending Connect neither repeats the request nor replaces invitation input early', async () => {
+  const gate = barrier(), a = await fixture({ viewport: { width: 375, height: 700, offsetTop: 0, offsetLeft: 0 },
+    request: async body => { if (body.action === 'join') await gate.promise; } }); await a.handoff.open();
+  const panel = a.nodes.get('handoff-join-panel'), input = a.nodes.get('handoff-join-input');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); input.focus(); await input.emit('input');
+  const connecting = a.nodes.get('handoff-join').emit('click', { isTrusted: true });
+  assert.equal(input.blurCount, 1, 'keyboard dismissal occurs synchronously in the click handler');
+  while (!a.action('join').length) await turn();
+  a.viewportEvent('resize', { height: 358 }); await a.frame();
+  assert.equal(a.nodes.get('handoff-join').disabled, true); assert.equal(a.action('join').length, 1);
+  assert.equal(input.value, inviteText()); assert.notEqual(a.document.activeElement, input);
+  gate.resolve(); await connecting; assert.equal(a.action('join').length, 1); assert.equal(input.value, inviteText());
+});
+
+for (const peerConfirmed of [false, true]) test(`successful focused Join reveals the code without approving it when peer confirmation is ${peerConfirmed}`, async () => {
+  const a = await fixture({ joined: { peer_confirmed: peerConfirmed } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), panel = a.nodes.get('handoff-join-panel'), comparison = a.nodes.get('handoff-comparison');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); input.focus(); await input.emit('input');
+  assert.equal(await a.nodes.get('handoff-join').emit('click', { isTrusted: true }), true);
+  assert.equal(input.blurCount, 1); assert.equal(input.value, inviteText()); assert.equal(panel.open, false);
+  assert.equal(a.document.activeElement, comparison); assert.equal(comparison.hidden, false);
+  assert.deepEqual(comparison.scrolls, [{ block: 'start', inline: 'nearest', behavior: 'auto' }]);
+  assert.equal(a.nodes.get('handoff-checked').checked, false); assert.equal(a.nodes.get('handoff-confirm').disabled, true);
+  assert.equal(a.nodes.get('handoff-receive').disabled, true); assert.equal(a.action('confirm').length, 0); assert.equal(a.action('receive').length, 0);
+  a.nodes.get('handoff-checked').checked = true; await a.nodes.get('handoff-checked').emit('change');
+  assert.equal(a.nodes.get('handoff-confirm').disabled, false); assert.equal(await a.handoff.confirm(), true);
+  assert.equal(a.action('confirm').length, 1); assert.equal(a.action('confirm')[0].body.verification_code, a.text('code'));
+  assert.equal(a.nodes.get('handoff-receive').disabled, !peerConfirmed); assert.equal(a.action('receive').length, 0);
+  assert.match(html, /id="handoff-comparison"[^>]*tabindex="-1"/);
+});
+
+test('a successful Join may move focus from the same Connect control to the code without touching approvals', async () => {
+  const a = await fixture(); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), button = a.nodes.get('handoff-join');
+  a.nodes.get('handoff-join-panel').open = true; await a.nodes.get('handoff-join-panel').emit('toggle');
+  input.value = inviteText(); await input.emit('input'); button.focus();
+  assert.equal(await button.emit('click', { isTrusted: true }), true);
+  assert.equal(a.document.activeElement, a.nodes.get('handoff-comparison')); assert.equal(button.blurCount, 1);
+  assert.equal(a.action('confirm').length, 0); assert.equal(a.nodes.get('handoff-checked').checked, false);
+});
+
+for (const mode of ['invalid invitation', 'network failure', 'invalid response']) test(`Join ${mode} retains editable invitation content after click dismisses the keyboard`, async () => {
+  const a = await fixture({ request: body => body.action === 'join' && mode !== 'invalid invitation'
+    ? mode === 'network failure' ? { ok: false, data: { ok: false, error_code: 'handoff_network_or_identity' } } : { data: { ok: true, protocol: 'untrusted' } } : null });
+  await a.handoff.open(); const input = a.nodes.get('handoff-join-input'), panel = a.nodes.get('handoff-join-panel');
+  panel.open = true; await panel.emit('toggle'); input.value = mode === 'invalid invitation' ? 'READMD1:invalid' : inviteText();
+  const before = input.value; input.selectionStart = 3; input.selectionEnd = 8; input.focus();
+  assert.equal(await a.nodes.get('handoff-join').emit('click', { isTrusted: true }), false);
+  assert.notEqual(a.document.activeElement, input); assert.equal(input.blurCount, 1);
+  assert.equal(input.value, before); assert.equal(input.selectionStart, 3); assert.equal(input.selectionEnd, 8); assert.equal(panel.open, true);
+  assert.equal(a.nodes.get('handoff-comparison').focusCount, 0); assert.equal(a.nodes.get('handoff-comparison').scrolls.length, 0);
+  input.focus(); assert.equal(a.document.activeElement, input); input.value = 'a corrected invitation'; await input.emit('input');
+  assert.equal(input.value, 'a corrected invitation'); assert.equal(a.nodes.get('handoff-join').disabled, false);
+});
+
+for (const stage of ['started during request', 'completed during request']) test(`successful Join does not interrupt IME ${stage} or defer a later focus jump`, async () => {
+  const gate = barrier(), a = await fixture({ request: async body => { if (body.action === 'join') await gate.promise; } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), panel = a.nodes.get('handoff-join-panel');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); input.focus(); await input.emit('input');
+  const connecting = a.nodes.get('handoff-join').emit('click', { isTrusted: true }); while (!a.action('join').length) await turn();
+  input.focus(); await input.emit('compositionstart');
+  if (stage === 'completed during request') await input.emit('compositionend');
+  gate.resolve(); assert.equal(await connecting, true);
+  assert.equal(a.document.activeElement, input); assert.equal(input.blurCount, 1); assert.equal(input.value, inviteText()); assert.equal(panel.open, true);
+  assert.equal(a.nodes.get('handoff-comparison').scrolls.length, 0); assert.equal(a.nodes.get('handoff-checked').checked, false);
+  await input.emit('compositionend'); await a.frame();
+  assert.equal(a.document.activeElement, input); assert.equal(a.nodes.get('handoff-comparison').focusCount, 0);
+});
+
+test('clicking Connect during IME composition neither blurs nor sends, and finishing composition never triggers a delayed action', async () => {
+  const a = await fixture(); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), button = a.nodes.get('handoff-join');
+  input.value = inviteText(); input.focus(); await input.emit('compositionstart');
+  assert.equal(await button.emit('click', { isTrusted: true }), false);
+  assert.equal(input.blurCount, 0); assert.equal(a.document.activeElement, input); assert.equal(a.action('join').length, 0); assert.equal(input.value, inviteText());
+  await input.emit('compositionend'); await a.frame(); assert.equal(input.blurCount, 0); assert.equal(a.action('join').length, 0);
+  assert.equal(await button.emit('click', { isTrusted: true }), true); assert.equal(input.blurCount, 1); assert.equal(a.action('join').length, 1);
+});
+
+for (const changed of ['different focus', 'focus away and back', 'new input', 'closed and reopened']) test(`late successful Join respects ${changed}`, async () => {
+  const gate = barrier(), a = await fixture({ request: async body => { if (body.action === 'join') await gate.promise; } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), close = a.nodes.get('handoff-close'), panel = a.nodes.get('handoff-join-panel');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); input.focus(); await input.emit('input');
+  const connecting = a.nodes.get('handoff-join').emit('click', { isTrusted: true }); while (!a.action('join').length) await turn();
+  if (changed.includes('focus')) { close.focus(); if (changed === 'focus away and back') input.focus(); }
+  if (changed === 'new input') { input.focus(); input.value = 'a newer invitation draft'; await input.emit('input'); }
+  if (changed === 'closed and reopened') { a.handoff.close(); await a.handoff.open(); input.focus(); }
+  const focus = a.document.activeElement, value = input.value, blurs = input.blurCount;
+  gate.resolve(); assert.equal(await connecting, true);
+  assert.equal(a.document.activeElement, focus); assert.equal(input.blurCount, blurs); assert.equal(input.value, value); assert.equal(panel.open, true);
+  assert.equal(a.nodes.get('handoff-comparison').focusCount, 0); assert.equal(a.nodes.get('handoff-comparison').scrolls.length, 0);
+  assert.equal(a.action('join').length, 1); assert.equal(a.action('confirm').length, 0);
+});
+
+test('a success-looking Join without an available comparison never closes the input step', async () => {
+  const a = await fixture({ joined: { verification_code: '', peer_fingerprint: '' } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), panel = a.nodes.get('handoff-join-panel');
+  panel.open = true; await panel.emit('toggle'); input.value = inviteText(); input.focus();
+  assert.equal(await a.nodes.get('handoff-join').emit('click', { isTrusted: true }), true);
+  assert.notEqual(a.document.activeElement, input); assert.equal(input.value, inviteText()); assert.equal(input.blurCount, 1); assert.equal(panel.open, true);
+  assert.equal(a.nodes.get('handoff-comparison').hidden, true); assert.equal(a.nodes.get('handoff-comparison').focusCount, 0);
+});
+
+test('trusted Connect dismisses synchronously and parks dialog focus before busy rendering or network completion', async () => {
+  const gate = barrier(), a = await fixture({ request: async (body, app) => {
+    if (body.action !== 'join') return;
+    assert.equal(app.document.activeElement, app.nodes.get('handoff-modal'));
+    assert.equal(app.nodes.get('handoff-join-input').blurCount, 1);
+    assert.equal(app.nodes.get('handoff-join-input').value, inviteText());
+    await gate.promise;
+  } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'); input.value = inviteText(); input.focus();
+  const connecting = a.nodes.get('handoff-join').emit('click', { isTrusted: true });
+  assert.equal(input.blurCount, 1); assert.equal(a.document.activeElement, a.nodes.get('handoff-modal'));
+  await a.frame(); assert.equal(a.document.activeElement, a.nodes.get('handoff-modal'));
+  gate.resolve(); assert.equal(await connecting, true); assert.equal(a.document.activeElement, a.nodes.get('handoff-comparison'));
+  assert.equal(input.value, inviteText()); assert.match(html, /id="handoff-modal"[^>]*tabindex="-1"/);
+});
+
+for (const via of ['public API', 'synthetic click']) test(`${via} cannot claim the actual Connect gesture or move invitation focus`, async () => {
+  const a = await fixture(); await a.handoff.open(); const input = a.nodes.get('handoff-join-input');
+  input.value = inviteText(); input.focus();
+  assert.equal(await (via === 'public API' ? a.handoff.join() : a.nodes.get('handoff-join').emit('click')), true);
+  assert.equal(input.blurCount, 0); assert.equal(a.document.activeElement, input); assert.equal(input.value, inviteText());
+  assert.equal(a.nodes.get('handoff-comparison').focusCount, 0); assert.equal(a.action('confirm').length, 0);
+});
+
+test('another Connect while busy does not dismiss a newly focused input or replay the request', async () => {
+  const gate = barrier(), a = await fixture({ request: async body => { if (body.action === 'join') await gate.promise; } }); await a.handoff.open();
+  const input = a.nodes.get('handoff-join-input'), button = a.nodes.get('handoff-join'); input.value = inviteText(); input.focus();
+  const connecting = button.emit('click', { isTrusted: true }); while (!a.action('join').length) await turn();
+  input.focus(); input.value = 'a newer invitation'; await input.emit('input');
+  assert.equal(await button.emit('click', { isTrusted: true }), false); assert.equal(input.blurCount, 1);
+  assert.equal(a.document.activeElement, input); assert.equal(a.action('join').length, 1);
+  gate.resolve(); assert.equal(await connecting, true);
+  assert.equal(input.value, 'a newer invitation'); assert.equal(a.document.activeElement, input);
 });

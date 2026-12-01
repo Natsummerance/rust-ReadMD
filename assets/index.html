@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.7&amp;rev=243fc19b55e0">
 <link rel="stylesheet" href="/assets/css/panels.css?v=0.0.7&amp;rev=0b242bd9ff27">
 <link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.7&amp;rev=ea847710f6e4">
-<link rel="stylesheet" href="/assets/css/mobile-handoff.css?v=0.0.7&amp;rev=d9a39bc3e785">
+<link rel="stylesheet" href="/assets/css/mobile-handoff.css?v=0.0.7&amp;rev=f82ba10a03dd">
 <link rel="stylesheet" href="/assets/css/export-html-layouts.css?v=0.0.7&amp;rev=3855e6269c0b">
 <link rel="stylesheet" href="/assets/css/pet.css?v=0.0.7&amp;rev=0b6fd7527793">
 </head>
@@ -1014,19 +1014,19 @@
   </div>
 </div>
 
-<div id="handoff-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="handoff-title" aria-describedby="handoff-intro handoff-scope">
+<div id="handoff-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="handoff-title" aria-describedby="handoff-intro handoff-scope" tabindex="-1">
   <div class="handoff-box">
     <header class="handoff-head"><h3 id="handoff-title" data-handoff-text="title">设备接力</h3><button id="handoff-close" class="modal-close-btn" type="button" data-modal-close data-handoff-label="close" aria-label="关闭接力">×</button></header>
     <div class="handoff-body">
       <div class="handoff-summary"><p id="handoff-intro" data-handoff-text="intro">同一局域网内，传递内容副本。</p><p id="handoff-scope" class="handoff-note" data-handoff-text="scope">审阅记录留本机；回传仅待审，不覆盖原件。</p></div>
       <div id="handoff-history" hidden><label for="handoff-transfers" data-handoff-text="transfers">接力记录</label><select id="handoff-transfers"><option value="">选择接力</option></select></div>
       <div class="handoff-actions"><button id="handoff-create" type="button" class="tb-btn accent" data-handoff-text="send">发送副本</button></div>
-      <details><summary data-handoff-text="joinTitle">加入接力</summary><label for="handoff-join-input" data-handoff-text="invitation">接力邀请</label><textarea id="handoff-join-input" rows="3" autocomplete="off" spellcheck="false" aria-describedby="handoff-invitation-hint"></textarea><p id="handoff-invitation-hint" class="handoff-note" data-handoff-text="invitationHint">在另一台 ReadMD 粘贴邀请。仅含地址和公开身份，不含正文或原件路径。</p><button id="handoff-join" type="button" class="tb-btn" data-handoff-text="join" disabled>连接设备</button></details>
+      <details id="handoff-join-panel"><summary data-handoff-text="joinTitle">加入接力</summary><label for="handoff-join-input" data-handoff-text="invitation">接力邀请</label><textarea id="handoff-join-input" rows="3" autocomplete="off" spellcheck="false" aria-describedby="handoff-invitation-hint"></textarea><p id="handoff-invitation-hint" class="handoff-note" data-handoff-text="invitationHint">在另一台 ReadMD 粘贴邀请。仅含地址和公开身份，不含正文或原件路径。</p></details>
       <p id="handoff-empty" class="handoff-note" data-handoff-text="empty" hidden>选择记录继续接力，或发送、加入新接力。</p>
       <section id="handoff-session" hidden aria-labelledby="handoff-status">
         <p id="handoff-status" role="status" aria-live="polite"></p>
         <div id="handoff-invitation-wrap" hidden><label for="handoff-invitation" data-handoff-text="invitation">接力邀请</label><textarea id="handoff-invitation" rows="3" readonly spellcheck="false"></textarea><button id="handoff-copy" class="tb-btn" type="button" data-handoff-text="copy">复制邀请</button></div>
-        <section id="handoff-comparison" class="handoff-comparison" aria-labelledby="handoff-code-title" hidden><h4 id="handoff-code-title" data-handoff-text="code">比对码</h4><output id="handoff-code" aria-labelledby="handoff-code-title"></output><p class="handoff-note" data-handoff-text="compare">两端逐字比对，各自确认后才能接收。</p><p id="handoff-confirmation-status" role="status" aria-live="polite"></p><label class="handoff-check"><input id="handoff-checked" type="checkbox"><span data-handoff-text="check">我已核对两端比对码一致</span></label><button id="handoff-confirm" class="tb-btn accent" type="button" data-handoff-text="confirm" disabled>确认本端</button></section>
+        <section id="handoff-comparison" class="handoff-comparison" aria-labelledby="handoff-code-title" tabindex="-1" hidden><h4 id="handoff-code-title" data-handoff-text="code">比对码</h4><output id="handoff-code" aria-labelledby="handoff-code-title"></output><p class="handoff-note" data-handoff-text="compare">两端逐字比对，各自确认后才能接收。</p><p id="handoff-confirmation-status" role="status" aria-live="polite"></p><label class="handoff-check"><input id="handoff-checked" type="checkbox"><span data-handoff-text="check">我已核对两端比对码一致</span></label><button id="handoff-confirm" class="tb-btn accent" type="button" data-handoff-text="confirm" disabled>确认本端</button></section>
         <div class="handoff-actions"><button id="handoff-receive" class="tb-btn accent" type="button" data-handoff-text="receive" hidden disabled>接收副本</button><button id="handoff-return" class="tb-btn" type="button" data-handoff-text="return" hidden disabled>回传待审</button></div>
         <p id="handoff-pending" class="handoff-note" role="status" aria-live="polite"></p>
         <section id="handoff-sends-wrap" aria-labelledby="handoff-sends-title" hidden><h4 id="handoff-sends-title" data-handoff-text="sends">保留草稿</h4><p class="handoff-note" data-handoff-text="retryHint">仅重发原冻结稿，不含后续编辑。</p><div id="handoff-sends"></div></section>
@@ -1035,7 +1035,7 @@
       </section>
       <p id="handoff-retained" class="handoff-note" data-handoff-text="retained" hidden>关闭或停止不会删除草稿。</p>
     </div>
-    <footer class="handoff-footer"><p id="handoff-notice" role="status" aria-live="polite"></p><button id="handoff-refresh" class="tb-btn" type="button" data-handoff-text="refresh">刷新</button></footer>
+    <footer class="handoff-footer"><p id="handoff-notice" role="status" aria-live="polite"></p><div class="handoff-footer-actions"><button id="handoff-join" type="button" class="tb-btn accent" data-handoff-text="join" hidden disabled>连接设备</button><button id="handoff-refresh" class="tb-btn" type="button" data-handoff-text="refresh">刷新</button></div></footer>
   </div>
 </div>
 
@@ -1803,7 +1803,7 @@
   </div>
 </div>
 
-<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=713b452de7ef"></script>
+<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=e1d63629b31f"></script>
 <script defer src="/assets/js/platform/harmony.js?v=0.0.5"></script>
 </body>
 </html>

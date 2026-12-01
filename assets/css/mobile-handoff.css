@@ -1,6 +1,8 @@
 #handoff-modal {
   position: fixed;
-  inset: 0;
+  inset: var(--handoff-viewport-top, 0px) auto auto var(--handoff-viewport-left, 0px);
+  width: var(--handoff-viewport-width, 100%);
+  height: var(--handoff-viewport-height, 100%);
   z-index: 1800;
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   box-sizing: border-box;
@@ -24,7 +26,7 @@
 .handoff-head { border-bottom: 1px solid var(--color-separator); }
 .handoff-head h3 { margin: 0; font-size: var(--text-lg); }
 .handoff-head button { flex: none; min-width: 44px; min-height: 44px; }
-.handoff-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 16px 20px; }
+.handoff-body { flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 16px 20px; }
 .handoff-body p { margin: 0 0 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .handoff-summary { margin-block-end: 16px; }
 .handoff-summary p { margin: 0; }
@@ -43,6 +45,7 @@
 .handoff-check { box-sizing: border-box; display: flex; align-items: center; min-height: 44px; gap: 10px; padding-block: 8px; margin-block: 12px; font-weight: normal !important; cursor: pointer; }
 .handoff-check input { flex: none; width: 18px; height: 18px; margin: 0; }
 .handoff-footer { border-top: 1px solid var(--color-separator); flex-wrap: wrap; }
+.handoff-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
 #handoff-notice { margin: 0; min-height: 1.6em; font-size: var(--text-sm); }
 #handoff-notice:empty { min-height: 0; }
 #handoff-notice.is-error { color: var(--color-danger, #c63c3c); }
@@ -52,4 +55,6 @@
 @media (max-width: 540px) {
   .handoff-head, .handoff-footer, .handoff-body { padding: 12px; }
   .handoff-actions .tb-btn { flex: 1 1 150px; }
+  /* Keep iOS from magnifying a small input while its keyboard is open. */
+  .handoff-body :is(textarea, select) { font-size: max(16px, 1rem); }
 }

@@ -39,6 +39,25 @@ window.ReadMDMobileHandoff = (() => {
   const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   let available = false, retainedRetrySupported = false, activeId = '', busy = false, polling = false, poll, viewEpoch = 0, refreshEpoch = 0, shownIdentity = '', boundCheck = null;
   const records = new Map(), receivedTabs = new Map(), returnAttempts = new Map();
+  let viewportFrame = 0, joinComposing = false;
+
+  function fitViewport() {
+    const modal = byId('modal'), viewport = window.visualViewport;
+    if (!viewport || !modal || modal.classList.contains('hidden')) return;
+    const { width, height, offsetTop, offsetLeft } = viewport;
+    if (![width, height, offsetTop, offsetLeft].every(Number.isFinite) || width <= 0 || height <= 0) return;
+    // WKWebView keeps the layout viewport behind the software keyboard. Fit
+    // this overlay to the visible region without scrolling or moving focus.
+    const bounds = { width, height, top: Math.max(0, offsetTop), left: Math.max(0, offsetLeft) };
+    for (const [name, value] of Object.entries(bounds)) {
+      const property = '--handoff-viewport-' + name, pixels = value + 'px';
+      if (modal.style.getPropertyValue(property) !== pixels) modal.style.setProperty(property, pixels);
+    }
+  }
+  function scheduleViewport() {
+    if (viewportFrame || byId('modal')?.classList.contains('hidden')) return;
+    viewportFrame = window.requestAnimationFrame(() => { viewportFrame = 0; fitViewport(); });
+  }
 
   function tr(key, params = {}) {
     const full = 'mobileHandoff.' + key, translated = window.i18n?.t(full, params);
@@ -134,6 +153,7 @@ window.ReadMDMobileHandoff = (() => {
     byId('retained').hidden = !hasHistory;
     byId('create').disabled = busy || !available;
     byId('join').disabled = busy || !available || !byId('join-input').value.trim();
+    byId('join').hidden = !byId('join-panel').open;
     byId('refresh').disabled = busy || !available;
     modal.setAttribute('aria-busy', String(busy));
     if (!row) return;
@@ -207,6 +227,7 @@ window.ReadMDMobileHandoff = (() => {
   async function open() {
     if (!await probe()) return false;
     ++viewEpoch; window.ReadMDModal.open('handoff-modal');
+    fitViewport();
     await run(refresh); clearInterval(poll);
     poll = setInterval(() => {
       if (busy || polling || byId('modal').classList.contains('hidden')) return;
@@ -215,14 +236,49 @@ window.ReadMDMobileHandoff = (() => {
     }, 3000);
     return true;
   }
-  function close() { ++viewEpoch; ++refreshEpoch; clearInterval(poll); window.ReadMDModal.close('handoff-modal'); }
+  function close() {
+    ++viewEpoch; ++refreshEpoch; clearInterval(poll);
+    if (viewportFrame) { window.cancelAnimationFrame(viewportFrame); viewportFrame = 0; }
+    window.ReadMDModal.close('handoff-modal');
+  }
   const create = () => run(async () => {
     const frozen = await freeze(current(), true); freezeCurrent(frozen);
     const row = store(await request('create', { path: frozen.path, content: frozen.content, base_revision: frozen.revision })); activeId = row.transfer_id;
     // Sending a snapshot never clears dirty/review flags or changes its source.
     return true;
   });
-  const join = () => run(async () => { const row = store(await request('join', { invitation: decodeInvite(byId('join-input').value) })); activeId = row.transfer_id; byId('join-input').value = ''; return true; });
+  function showJoinedComparison(attempt) {
+    const input = byId('join-input'), comparison = byId('comparison'), row = records.get(activeId);
+    if (!attempt.clicked || joinComposing || attempt.viewEpoch !== viewEpoch || input.value !== attempt.value || byId('modal').classList.contains('hidden') ||
+        activeId !== attempt.transferId || row?.role !== 'receiver' || row.error_code || row.state === 'stopped' || comparison.hidden) return;
+    const focus = document.activeElement;
+    if (focus && focus !== document.body && focus !== byId('modal') && focus !== byId('join')) return;
+    // Show the acknowledged code without selecting or approving it. A user
+    // who resumed editing or moved to another control keeps that interaction.
+    byId('join-panel').open = false; render();
+    comparison.focus({ preventScroll: true });
+    comparison.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'auto' });
+  }
+  const join = async event => {
+    if (busy || !available || joinComposing || event?.isComposing) return false;
+    const input = byId('join-input'), attempt = { value: input.value, viewEpoch, transferId: '',
+      clicked: event?.type === 'click' && event.isTrusted === true && event.currentTarget === byId('join') };
+    // Dismiss within the actual click gesture, before rendering busy state or
+    // awaiting a connection. The invitation stays intact even when it fails.
+    if (attempt.clicked) {
+      input.blur();
+      // Keep focus inside the dialog on a non-editing target. Otherwise the
+      // modal manager can refocus the invitation when busy controls change.
+      byId('modal').focus({ preventScroll: true });
+    }
+    const joined = await run(async () => {
+      const row = store(await request('join', { invitation: decodeInvite(attempt.value) })); activeId = row.transfer_id;
+      attempt.transferId = row.transfer_id;
+      return true;
+    });
+    if (joined) showJoinedComparison(attempt);
+    return joined;
+  };
   const confirm = () => run(async () => {
     const shown = boundCheck && { ...boundCheck };
     if (!shown || !byId('checked').checked) throw failure('comparisonRequired');
@@ -286,8 +342,16 @@ window.ReadMDMobileHandoff = (() => {
     if (!byId('modal')) return;
     document.getElementById('btn-mobile-handoff')?.addEventListener('click', open);
     for (const [id, fn] of Object.entries({ close, create, join, confirm, receive, return: returnDraft, stop, resume, copy: copyInvitation, refresh: () => run(refresh) })) byId(id)?.addEventListener('click', fn);
-    byId('checked').addEventListener('change', render); byId('join-input').addEventListener('input', render);
+    byId('checked').addEventListener('change', render);
+    const input = byId('join-input');
+    input.addEventListener('input', event => { if (typeof event.isComposing === 'boolean') joinComposing = event.isComposing; render(); });
+    input.addEventListener('compositionstart', () => { joinComposing = true; });
+    input.addEventListener('compositionend', () => { joinComposing = false; });
+    byId('join-panel').addEventListener('toggle', render);
     byId('transfers').addEventListener('change', () => { activeId = byId('transfers').value; ++viewEpoch; notice(''); render(); if (activeId) void run(refresh); });
+    window.visualViewport?.addEventListener('resize', scheduleViewport, { passive: true });
+    window.visualViewport?.addEventListener('scroll', scheduleViewport, { passive: true });
+    window.addEventListener('resize', scheduleViewport, { passive: true });
     render(); void probe();
   }
   window.addEventListener('readmd:language-changed', render);
