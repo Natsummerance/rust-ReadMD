@@ -38,6 +38,8 @@ public final class ReadMDApp extends Application {
 
     synchronized Session start() throws Exception {
         if (session != null) return session;
+        // Recover private snapshots left by process death, before any activity can export.
+        ExportStore.cleanStale(new File(getCacheDir(), "document-exports").toPath());
         File data = new File(getFilesDir(), "readmd");
         if (!data.isDirectory() && !data.mkdirs()) throw new IOException("data_directory_unavailable");
         File assets = installAssets();

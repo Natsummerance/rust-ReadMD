@@ -27,6 +27,9 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private var downloads: [WKDownload: URL] = [:]
     private var pendingExports: [URL] = []
     private var exportPicker: UIDocumentPickerViewController?
+    private var mobileSave: MobileSave?
+    private var savePicker: UIDocumentPickerViewController?
+    private var saveReply: ((Any?, String?) -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -48,6 +51,28 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "readmdPickDocument")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "readmdDocumentAccess")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "readmdSaveDocument")
+        let source = #"""
+        window.ReadMDNativeSaveDocument = async (blob, name) => {
+          const bridge = window.webkit.messageHandlers.readmdSaveDocument;
+          let started = false;
+          try {
+            await bridge.postMessage({ action: 'begin', name, size: blob.size });
+            started = true;
+            let index = 0;
+            for (let offset = 0; offset < blob.size; offset += 32768) {
+              const bytes = new Uint8Array(await blob.slice(offset, offset + 32768).arrayBuffer());
+              let text = '';
+              for (const byte of bytes) text += String.fromCharCode(byte);
+              await bridge.postMessage({ action: 'append', index: index++, data: btoa(text) });
+            }
+            const result = await bridge.postMessage({ action: 'finish', chunks: index });
+            started = false;
+            return result;
+          } finally { if (started) await bridge.postMessage({ action: 'cancel' }).catch(() => {}); }
+        };
+        """#
+        config.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.translatesAutoresizingMaskIntoConstraints = false
@@ -101,8 +126,12 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let caller = message.frameInfo.request.url, isReader(caller),
-              ["readmdPickDocument", "readmdDocumentAccess"].contains(message.name) else {
+              ["readmdPickDocument", "readmdDocumentAccess", "readmdSaveDocument"].contains(message.name) else {
             replyHandler(nil, CocoaError(.fileReadNoPermission).localizedDescription)
+            return
+        }
+        if message.name == "readmdSaveDocument" {
+            handleSave(message.body, replyHandler: replyHandler)
             return
         }
         if message.name == "readmdDocumentAccess" {
@@ -128,6 +157,20 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
 
     func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if picker === exportPicker { finishExportPicker(); return }
+        if picker === savePicker {
+            savePicker = nil
+            guard let selected = urls.first, let save = mobileSave else { finishMobileSave(nil, error: CocoaError(.fileReadUnknown)); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try save.verify(selected) }
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success: self.finishMobileSave(["saved": true, "exportedCopy": true], error: nil)
+                    case .failure(let error): self.finishMobileSave(nil, error: error)
+                    }
+                }
+            }
+            return
+        }
         defer { reply = nil; showNextExport() }
         do { try reply?(urls.first.map { try documents.open($0) }, nil) }
         catch { reply?(nil, error.localizedDescription) }
@@ -135,9 +178,60 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         if controller === exportPicker { finishExportPicker(); return }
+        if controller === savePicker { savePicker = nil; finishMobileSave(["canceled": true], error: nil); return }
         reply?(nil, nil)
         reply = nil
         showNextExport()
+    }
+
+    private func handleSave(_ body: Any, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let request = body as? [String: Any], let action = request["action"] as? String else {
+            replyHandler(nil, CocoaError(.fileWriteUnknown).localizedDescription)
+            return
+        }
+        if action == "begin" && mobileSave != nil {
+            replyHandler(nil, CocoaError(.fileWriteUnknown).localizedDescription)
+            return
+        }
+        do {
+            switch action {
+            case "begin":
+                guard reply == nil, exportPicker == nil, savePicker == nil,
+                      presentedViewController == nil, let name = request["name"] as? String,
+                      let size = request["size"] as? Int else { throw CocoaError(.fileWriteUnknown) }
+                mobileSave = try MobileSave(name: name, size: size)
+                replyHandler(true, nil)
+            case "append":
+                guard let save = mobileSave, let index = request["index"] as? Int,
+                      let data = request["data"] as? String else { throw CocoaError(.fileWriteUnknown) }
+                try save.append(index: index, base64: data)
+                replyHandler(true, nil)
+            case "finish":
+                guard let save = mobileSave, let chunks = request["chunks"] as? Int,
+                      savePicker == nil, presentedViewController == nil else { throw CocoaError(.fileWriteUnknown) }
+                try save.seal(chunks: chunks)
+                saveReply = replyHandler
+                let picker = UIDocumentPickerViewController(forExporting: [save.file], asCopy: true)
+                savePicker = picker
+                picker.delegate = self
+                present(picker, animated: true)
+            case "cancel":
+                if savePicker == nil { mobileSave?.cleanup(); mobileSave = nil }
+                replyHandler(true, nil)
+            default: throw CocoaError(.fileWriteUnknown)
+            }
+        } catch {
+            if savePicker == nil { mobileSave?.cleanup(); mobileSave = nil }
+            replyHandler(nil, error.localizedDescription)
+        }
+    }
+
+    private func finishMobileSave(_ result: [String: Bool]?, error: Error?) {
+        mobileSave?.cleanup()
+        mobileSave = nil
+        saveReply?(result, error?.localizedDescription)
+        saveReply = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.showNextExport() }
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -168,7 +262,7 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     }
 
     private func showNextExport() {
-        guard exportPicker == nil, reply == nil, presentedViewController == nil, let url = pendingExports.first else { return }
+        guard exportPicker == nil, savePicker == nil, mobileSave == nil, reply == nil, presentedViewController == nil, let url = pendingExports.first else { return }
         let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
         exportPicker = picker
         picker.delegate = self

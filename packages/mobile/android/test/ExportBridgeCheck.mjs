@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const script = fs.readFileSync(new URL('../web/export-bridge.js', import.meta.url), 'utf8');
+const preview = fs.readFileSync(new URL('../../../../assets/js/editor/preview.js', import.meta.url), 'utf8');
+const saveAs = preview.slice(preview.indexOf('async function saveAsSnapshot('), preview.indexOf('// Older callers use this name.'));
+let checks = 0;
+function check(value, message) { assert.ok(value, message); checks++; }
+
+function harness(options = {}) {
+  const handlers = new Map(), calls = [], chunks = [];
+  const window = {
+    addEventListener(type, callback) { handlers.set(type, callback); },
+    removeEventListener(type, callback) { if (handlers.get(type) === callback) handlers.delete(type); },
+  };
+  window.top = options.iframe ? {} : window;
+  const port = {
+    start() {}, close() { this.closed = true; },
+    postMessage(raw) {
+      const value = JSON.parse(raw); calls.push(value);
+      check(raw.length < 45 * 1024, 'bounded IPC envelope');
+      let result = { accepted: true }, error;
+      if (value.action === 'begin') result = { transfer: 'private-transfer' };
+      if (value.action === 'chunk') chunks.push(Buffer.from(value.data, 'base64'));
+      if (value.action === 'save') {
+        if (options.fail) error = '回读未确认';
+        else result = options.cancel ? { canceled: true } : { saved: true, exportedCopy: true };
+      }
+      queueMicrotask(() => {
+        // Incorrect capability replies cannot resolve the request.
+        this.onmessage({ data: JSON.stringify({ nonce: 'wrong', request: value.request, result: { wrong: true } }) });
+        this.onmessage({ data: JSON.stringify({ nonce: 'capability', request: value.request, result, error }) });
+      });
+    },
+  };
+  const context = vm.createContext({ window, Blob, Uint8Array, btoa, setTimeout, clearTimeout });
+  vm.runInContext(script + '("capability");', context);
+  if (!options.iframe) {
+    handlers.get('message')({ data: 'readmd-export:wrong', ports: [port] });
+    check(port.onmessage === undefined, 'wrong capability cannot attach native port');
+    handlers.get('message')({ data: 'readmd-export:capability', ports: [port] });
+  }
+  return { window, port, calls, chunks, close() { handlers.get('pagehide')?.(); } };
+}
+
+{
+  const page = harness();
+  try {
+    const content = '# 中文\r\n' + ' 📝\n'.repeat(15000);
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const result = await page.window.ReadMDNativeSaveDocument(blob, '中文笔记.md');
+    check(result.saved === true && result.exportedCopy === true, 'save waits for native verified-copy acknowledgement');
+    assert.deepEqual(Buffer.concat(page.chunks), Buffer.from(content)); checks++;
+    check(page.chunks.every(chunk => chunk.length <= 32768), 'all chunks respect the byte cap');
+    check(page.calls[0].size === blob.size, 'declared size counts UTF-8 bytes');
+    check(page.calls.at(-1).action === 'save', 'picker requested after complete snapshot upload');
+    await assert.rejects(page.window.ReadMDNativeSaveDocument(new Blob([new Uint8Array(32 * 1024 * 1024 + 1)]), 'large.md'), /32 MiB/); checks++;
+    await assert.rejects(page.window.ReadMDNativeSaveDocument('text', 'wrong.md'), /数据无效/); checks++;
+  } finally { page.close(); }
+  check(page.port.closed, 'page exit closes IPC port');
+}
+for (const options of [{ cancel: true }, { fail: true }]) {
+  const page = harness(options);
+  try {
+    if (options.cancel) {
+      const result = await page.window.ReadMDNativeSaveDocument(new Blob([]), 'empty.md');
+      check(result.canceled === true, 'native picker cancellation propagates');
+      check(!page.calls.some(call => call.action === 'chunk'), 'empty document sends no chunks');
+    } else {
+      await assert.rejects(page.window.ReadMDNativeSaveDocument(new Blob(['draft']), 'draft.md'), /回读未确认/); checks++;
+      check(page.calls.at(-1).action === 'cancel', 'failed save cleans up active native transfer');
+    }
+  } finally { page.close(); }
+}
+{
+  const iframe = harness({ iframe: true });
+  check(iframe.window.ReadMDNativeSaveDocument === undefined, 'bridge is never installed in an iframe');
+}
+for (const outcome of ['saved', 'cancel', 'failure', 'invalid']) {
+  for (const exitAfterSave of [false, true]) {
+    const tab = { mode: 'file', path: '/private/draft.md', isDirty: true, content: 'new draft', review: 'pending' };
+    const before = structuredClone(tab); const toasts = [];
+    let flushes = 0, finishes = 0;
+    const context = vm.createContext({ Blob, hasPy: false, navigator: { language: 'zh-CN' }, showToast: text => toasts.push(text),
+      window: { i18n: { t: key => key }, ReadMDRecovery: { flush: async () => { flushes++; } },
+        ReadMDReview: { prepareSave: async () => 'review-token', finishSave: () => { finishes++; } },
+        ReadMDNativeSaveDocument: async (blob, name) => {
+          check(blob instanceof Blob && name === 'draft.md', 'shared Save As passes blob and basename');
+          if (outcome === 'failure') throw Error('provider failed');
+          return outcome === 'saved' ? { saved: true, exportedCopy: true } : outcome === 'cancel' ? { canceled: true } : { saved: true };
+        } },
+    });
+    context.ReadMDReview = context.window.ReadMDReview;
+    vm.runInContext(saveAs, context);
+    context.snapshot = { tab, content: tab.content, name: 'draft.md' }; context.options = { exitAfterSave };
+    const saved = await vm.runInContext('saveAsSnapshot(snapshot, options)', context);
+    check(saved === (outcome === 'saved' && !exitAfterSave), 'failure/cancel never permits closing the current draft');
+    assert.deepEqual(tab, before); checks++;
+    check(flushes === 1 && finishes === 1, 'recovery remains flushed and review lifetime finishes once');
+    check(outcome !== 'saved' || toasts.some(text => text.includes('toast.exportSuccess') && text.includes('storage.draftKept')), 'success uses translated export and retained-draft keys');
+  }
+}
+{
+  const tab = { mode: 'file', isDirty: true, content: '![image](staged.png)', webAssets: [{ path: '/private/staged.png', reference: 'staged.png' }] };
+  const before = structuredClone(tab), toasts = []; let calls = 0, finishes = 0;
+  const context = vm.createContext({ Blob, hasPy: false, showToast: text => toasts.push(text),
+    window: { i18n: { t: key => key }, ReadMDRecovery: { flush: async () => {} },
+      ReadMDReview: { finishSave: () => { finishes++; } },
+      ReadMDNativeSaveDocument: async () => { calls++; return { saved: true, exportedCopy: true }; } },
+    snapshot: { tab, content: tab.content, name: 'with-resource.md', reviewPrepared: true, assets: tab.webAssets },
+  });
+  vm.runInContext(saveAs, context);
+  check(await vm.runInContext('saveAsSnapshot(snapshot)', context) === false, 'resource-bearing Save As fails explicitly');
+  check(calls === 0 && finishes === 1, 'incomplete resource export never opens system picker');
+  check(toasts.some(text => text.includes('warn.asset_copy_failed')), 'failure identifies the resource-copy boundary');
+  assert.deepEqual(tab, before); checks++;
+}
+console.log(`PASS: ${checks} Android bridge/shared Save As checks (Node VM; no device claim)`);

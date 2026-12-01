@@ -138,8 +138,22 @@ fn mobile_host_opens_saves_reopens_exports_and_protects_external_changes() {
     }));
     assert_eq!((status, &saved["ok"]), (200, &Value::Bool(true)), "{saved}");
     assert_eq!(fs::read(&file).unwrap(), encoded(edited));
+    let initial: Value = ureq::get(&format!("{}/api/session", app.origin))
+        .set("Authorization", &app.authorization)
+        .set("X-ReadMD-App-Token", &app.token)
+        .call().unwrap().into_json().unwrap();
+    let session = json!({"version":1,"tabs":[{"path":file,"name":"实验记录😀.md"}],"active":"实验记录😀.md"});
+    let (status, stored) = app.post("/api/session", json!({"session":session,
+        "expected_session_version":initial["session_version"],"call_id":"mobile-session-test"}));
+    assert_eq!(status, 200, "{stored}");
+    assert_eq!(stored["persisted"], true);
     drop(app);
     let app = MobileKernel::start(&data, &assets);
+    let restored: Value = ureq::get(&format!("{}/api/session", app.origin))
+        .set("Authorization", &app.authorization)
+        .set("X-ReadMD-App-Token", &app.token)
+        .call().unwrap().into_json().unwrap();
+    assert_eq!(restored["session"], session);
     let reopened = app.open(&file);
     assert_eq!(reopened["revision"], saved["revision"]);
     assert!(reopened["content"]

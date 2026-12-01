@@ -27,6 +27,8 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -46,6 +48,7 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> webFileCallback;
     private boolean pageReady;
     private boolean incomingBusy;
+    private DocumentExport documentExport;
 
     private ReadMDApp app() { return (ReadMDApp)getApplication(); }
 
@@ -105,7 +108,7 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new ReaderClient());
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> reply, FileChooserParams params) {
-                if (!trustedPage() || pendingPick != null || incomingBusy || webFileCallback != null) {
+                if (!trustedPage() || pendingPick != null || incomingBusy || webFileCallback != null || exporting()) {
                     reply.onReceiveValue(null); return true;
                 }
                 webFileCallback = reply;
@@ -115,6 +118,11 @@ public final class MainActivity extends Activity {
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        try {
+            documentExport = new DocumentExport(this, web, session.url, app().worker,
+                    new File(getCacheDir(), "document-exports").toPath(), this::trustedPage,
+                    () -> pendingPick == null && !incomingBusy && webFileCallback == null, this::deliverIncoming);
+        } catch (IOException error) { Toast.makeText(this, "系统另存功能不可用，请检查应用构建", Toast.LENGTH_LONG).show(); }
         mainDocumentUrl = session.url;
         web.loadUrl(session.url);
     }
@@ -123,10 +131,13 @@ public final class MainActivity extends Activity {
         return pageReady && session != null && web != null && session.policy.isReader(web.getUrl());
     }
 
+    private boolean exporting() { return documentExport != null && documentExport.isBusy(); }
+
     private final class ReaderClient extends WebViewClient {
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
             pageReady = false;
             bridgeToken = null;
+            if (documentExport != null) documentExport.reset();
             mainDocumentUrl = session.policy.isReader(url) ? url : null;
             if (mainDocumentUrl == null) view.stopLoading();
             super.onPageStarted(view, url, icon);
@@ -138,14 +149,16 @@ public final class MainActivity extends Activity {
             StringBuilder hex = new StringBuilder();
             for (byte value : token) hex.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
             bridgeToken = hex.toString();
+            final String pageToken = bridgeToken;
             // A capability in the main document avoids exposing a Java object to every iframe.
             String script = "(()=>{const pending=new Map();let seq=0;const token=" + JSONObject.quote(bridgeToken) + ";"
                     + "window.__readmdAndroidReply=(id,result,error)=>{const p=pending.get(id);if(!p)return;pending.delete(id);error?p.reject(new Error(error)):p.resolve(result);};"
                     + "window.ReadMDNativePickDocument=()=>new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});"
                     + "location.href='readmd-native://document/pick?nonce='+token+'&request='+id;});})();";
             view.evaluateJavascript(script, ignored -> {
-                if (isDestroyed() || !session.policy.isReader(web.getUrl())) return;
+                if (isDestroyed() || !pageToken.equals(bridgeToken) || !session.policy.isReader(web.getUrl())) return;
                 pageReady = true;
+                if (documentExport != null) documentExport.install(pageToken);
                 deliverIncoming();
             });
         }
@@ -181,7 +194,7 @@ public final class MainActivity extends Activity {
                 || uri.getFragment() != null || keys.size() != 2 || !keys.contains("nonce") || !keys.contains("request")
                 || uri.getQueryParameters("nonce").size() != 1 || uri.getQueryParameters("request").size() != 1
                 || !bridgeToken.equals(uri.getQueryParameter("nonce")) || id == null || !id.matches("[1-9][0-9]{0,9}")) return;
-        if (pendingPick != null || incomingBusy || webFileCallback != null) { reply(id, null, "已有文件选择任务"); return; }
+        if (pendingPick != null || incomingBusy || webFileCallback != null || exporting()) { reply(id, null, "已有文件选择任务"); return; }
         pendingPick = id;
         pendingToken = bridgeToken;
         confirmCopy(() -> {
@@ -204,7 +217,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_WEB_FILE) {
+        if (requestCode == DocumentExport.CREATE_DOCUMENT) {
+            if (documentExport != null) documentExport.result(resultCode, data);
+        } else if (requestCode == PICK_WEB_FILE) {
             Uri[] values = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             if (values != null) for (Uri value : values) {
                 if (!"content".equals(value.getScheme())) { values = null; break; }
@@ -260,7 +275,7 @@ public final class MainActivity extends Activity {
     }
 
     private void deliverIncoming() {
-        if (isDestroyed() || !trustedPage() || pendingPick != null || incomingBusy || webFileCallback != null || incoming.isEmpty()) return;
+        if (isDestroyed() || !trustedPage() || pendingPick != null || incomingBusy || webFileCallback != null || exporting() || incoming.isEmpty()) return;
         Uri uri = incoming.removeFirst();
         incomingBusy = true;
         confirmCopy(() -> app().worker.execute(() -> {
@@ -287,6 +302,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         pageReady = false;
+        if (documentExport != null) { documentExport.reset(); documentExport = null; }
         if (webFileCallback != null) { webFileCallback.onReceiveValue(null); webFileCallback = null; }
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         super.onDestroy();

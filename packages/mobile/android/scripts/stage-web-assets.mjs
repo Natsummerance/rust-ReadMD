@@ -21,4 +21,5 @@ function copy(from, to) {
 }
 if (!fs.existsSync(path.join(source, 'index.html'))) throw Error('Shared assets/index.html is missing');
 copy(source, path.join(destination, 'web'));
+copy(fileURLToPath(new URL('../web/export-bridge.js', import.meta.url)), path.join(destination, 'readmd-export-bridge.js'));
 console.log(`Staged ${files} shared web asset files`);

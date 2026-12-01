@@ -13036,6 +13036,28 @@ async function saveAsSnapshot(snapshot, options = {}) {
   const suggested = String(snapshot.name || 'document.md').replace(/[\\/]/g, '_');
   if (!hasPy) {
     const blob = new Blob([snapshot.content], { type: 'text/markdown;charset=utf-8' });
+    if (window.READMD_MOBILE && typeof window.ReadMDNativeSaveDocument !== 'function') {
+      window.ReadMDReview?.finishSave(snapshot.tab);
+      showToast(window.i18n.t('toast.saveFailed') + window.i18n.t('audit.invalidResponse'));
+      return false;
+    }
+    if (typeof window.ReadMDNativeSaveDocument === 'function') {
+      try {
+        await window.ReadMDRecovery?.flush();
+        if (snapshot.assets?.length) {
+          const asset = snapshot.assets[0];
+          const name = String(asset?.reference || asset?.path || '…').split(/[\\/]/).pop();
+          throw new Error(window.i18n.t('warn.asset_copy_failed', { name }));
+        }
+        const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
+        if (!outcome || outcome.canceled) return false;
+        if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));
+        showToast(window.i18n.t('toast.exportSuccess') + ' · ' + window.i18n.t('storage.draftKept'));
+        // Exporting a copy does not change this tab's identity, dirty state, or recovery snapshot.
+        return !options.exitAfterSave;
+      } catch (error) { showToast(window.i18n.t('toast.saveFailed') + error.message); return false; }
+      finally { window.ReadMDReview?.finishSave(snapshot.tab); }
+    }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = suggested;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     await window.ReadMDRecovery?.flush();

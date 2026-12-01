@@ -1,0 +1,107 @@
+package org.readmd.mobile;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.stream.Stream;
+
+/** Bounded transfer, close/readback confirmation and private-file cleanup; no device claim. */
+public final class ExportStoreCheck {
+    private static int checks;
+    private interface Checked { void run() throws Exception; }
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+        checks++;
+    }
+    private static void rejects(Checked work, String message) throws Exception {
+        try { work.run(); } catch (IOException expected) { checks++; return; }
+        throw new AssertionError(message);
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path base = Paths.get(args[0]); Files.createDirectories(base);
+        Path directory = Files.createTempDirectory(base, "exports-");
+        try {
+            byte[] content = "# 中文另存\r\n\n草稿 📝\n".getBytes(StandardCharsets.UTF_8);
+            try (ExportStore store = new ExportStore(directory, "中文笔记.MD", content.length)) {
+                rejects(() -> store.copyTo(new ByteArrayOutputStream(), () -> true), "unsealed snapshot cannot be written");
+                store.append(0, encode(content)); store.seal(1);
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                store.copyTo(output, () -> true);
+                check(Arrays.equals(content, output.toByteArray()), "UTF-8 bytes and line endings survive export");
+                store.verify(new ByteArrayInputStream(content), () -> true);
+                check(true, "identical provider readback accepted");
+                byte[] changed = content.clone(); changed[0] ^= 1;
+                rejects(() -> store.verify(new ByteArrayInputStream(changed), () -> true), "same-length corruption rejected");
+                rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(content, content.length - 1)), () -> true), "truncated provider readback rejected");
+                rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(content, content.length + 1)), () -> true), "oversized provider readback rejected");
+                rejects(() -> store.verify(null, () -> true), "unreadable provider not acknowledged saved");
+                rejects(() -> store.verify(new ByteArrayInputStream(content), () -> false), "cancelled readback not acknowledged saved");
+                rejects(() -> store.copyTo(new ByteArrayOutputStream(), () -> false), "cancelled write stops");
+                rejects(() -> store.copyTo(new OutputStream() {
+                    @Override public void write(int value) throws IOException { throw new IOException("provider interrupted"); }
+                }, () -> true), "provider write error propagated");
+            }
+            check(entries(directory) == 1, "successful and failed writes leave no private snapshot after close");
+            for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.html", "a.md\u0000", null}) {
+                rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
+            }
+            rejects(() -> new ExportStore(directory, "large.md", ExportStore.MAX_BYTES + 1), "oversize metadata rejected before file creation");
+            rejects(() -> new ExportStore(directory, "negative.md", -1), "negative metadata rejected before file creation");
+            check(entries(directory) == 1, "invalid begin leaves no private file");
+            try (ExportStore store = new ExportStore(directory, "empty.txt", 0)) {
+                store.seal(0); store.verify(new ByteArrayInputStream(new byte[0]), () -> true);
+                check(true, "empty document can be confirmed");
+            }
+            try (ExportStore store = new ExportStore(directory, "unfinished.md", content.length)) {
+                rejects(() -> store.append(1, encode(content)), "out-of-order chunk rejected");
+                rejects(() -> store.append(0, "!!!!"), "malformed base64 rejected");
+                rejects(() -> store.append(0, encode(new byte[ExportStore.CHUNK_BYTES + 1])), "oversize decoded chunk rejected");
+                rejects(() -> store.append(0, new String(new char[ExportStore.MAX_ENCODED_CHUNK + 1]).replace('\0', 'A')), "oversize encoded chunk rejected");
+                rejects(() -> store.seal(0), "incomplete snapshot cannot reach picker");
+                store.append(0, encode(content));
+                rejects(() -> store.append(0, encode(content)), "duplicate chunk rejected");
+                rejects(() -> store.seal(2), "wrong final chunk count rejected");
+                store.seal(1);
+                rejects(() -> store.append(1, "YQ=="), "sealed snapshot immutable");
+            }
+            check(entries(directory) == 1, "cancelled upload cleanup removes partial snapshot");
+            byte[] chunk = new byte[ExportStore.CHUNK_BYTES]; Arrays.fill(chunk, (byte)42);
+            try (ExportStore store = new ExportStore(directory, "limit.md", ExportStore.MAX_BYTES)) {
+                int total = (int)(ExportStore.MAX_BYTES / ExportStore.CHUNK_BYTES);
+                for (int at = 0; at < total; at++) store.append(at, encode(chunk));
+                store.seal(total);
+                store.verify(new InputStream() {
+                    long remaining = ExportStore.MAX_BYTES;
+                    @Override public int read() { if (remaining == 0) return -1; remaining--; return 42; }
+                    @Override public int read(byte[] target, int offset, int length) {
+                        if (remaining == 0) return -1;
+                        int size = (int)Math.min(remaining, length); Arrays.fill(target, offset, offset + size, (byte)42); remaining -= size; return size;
+                    }
+                }, () -> true);
+                check(true, "exact 32 MiB limit streams and verifies without whole-file buffering");
+            }
+            Files.write(directory.resolve("save-dead.part"), content);
+            Files.write(directory.resolve("keep.md"), content);
+            ExportStore.cleanStale(directory);
+            check(!Files.exists(directory.resolve("save-dead.part")), "process-death snapshot removed at startup");
+            check(Files.exists(directory.resolve("keep.md")), "startup cleanup keeps unrelated files");
+        } finally {
+            try (Stream<Path> paths = Files.walk(directory)) {
+                for (Path path : (Iterable<Path>)paths.sorted(Comparator.reverseOrder())::iterator) Files.delete(path);
+            }
+        }
+        System.out.println("PASS: " + checks + " export storage/verification checks (host JDK; no device claim)");
+    }
+    private static String encode(byte[] bytes) { return Base64.getEncoder().encodeToString(bytes); }
+    private static long entries(Path directory) throws IOException { try (Stream<Path> paths = Files.walk(directory)) { return paths.count(); } }
+}

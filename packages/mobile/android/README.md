@@ -27,6 +27,10 @@ bash packages/mobile/android/build-debug.sh
 
 当前文件入口明确为**导入副本**：支持 Markdown/TXT，单文件最多 32 MiB。每次导入写入应用私有目录中的独立文件夹，同名文件不会覆盖；中断和超限会清理未完成文件。前端桥 `window.ReadMDNativePickDocument()` 返回 `{path, browserCopy:true}`，取消返回 `null`，失败拒绝 Promise。编辑和保存只影响副本，卸载应用会移除它。此流程不能作为已支持原文件保存、系统文件长期回写或跨设备交接的证据。
 
+共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥只导出 Markdown/TXT 内容副本，不重定向当前标签或清除其脏状态、恢复草稿和待审内容。存在暂存资源时前端明确失败并保留原草稿与资源，避免只写出不完整的 Markdown。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
+
+另存数据只经 `WebMessagePort` 传输，端口通过精确 loopback origin 的 `postWebMessage` 交付给 Reader 主 frame，不使用 Java 对象接口，不把内容、口令或 URI 写入 URL 或日志。单文件最多 32 MiB，每块最多 32 KiB；宿主独立核对大小、严格字段、序号与完整性。快照只写入应用私有缓存，成功、失败、取消、导航或活动销毁后清理；进程异常退出留下的快照在下次内核启动前清理。系统选择器结果绑定对应快照，过期结果不能写出后来的草稿。未使用持久 URI 授权或全盘存储权限。
+
 Rust 内核只监听其返回的 loopback origin。宿主仅在该 origin 的 Reader 根页面启用文件桥；不注入 Java 对象。消息使用每次页面加载生成的能力值，并检查主 frame、精确请求路径及参数。HTTP 认证口令留在 Java 宿主内，仅响应这个内核的认证域；不会注入网页。首次认证使用宿主预先验证的主文档 URL，不依赖尚未建立的 `WebView.getUrl()`。其他 origin 和端口的资源被拦截，文件 URI、内容 URI 的 WebView 直接访问关闭，WebView 调试关闭。
 
 ## 验证和未完成项
@@ -35,10 +39,10 @@ Rust 内核只监听其返回的 loopback origin。宿主仅在该 origin 的 Re
 bash packages/mobile/android/verify-host.sh
 ```
 
-这个检查在本机 JDK 上验证精确 origin、主文档路径、文件名、同名副本、32 MiB 上限和读取中断清理；不替代真实 Android 测试。
+这个检查在本机 JDK 上验证精确 origin、主文档路径、文件名、同名副本、32 MiB 上限、读取中断清理、导出分块及回读摘要；Node VM 检查桥的主 frame/能力值边界、UTF-8 分块、取消与失败传播，以及共享 Save As 保留草稿/待审状态和拒绝缺资源导出。另存桥已用现有 API 35 工具链编译通过；这些检查不替代 Android 选择器和 provider 的运行验收。
 
 已使用 API 35 工具链离线构建 ARM64 调试包，并在独立 Android 模拟器验证启动、中文 Markdown 副本导入、编辑、撤销、重做、保存、最近文件重开和重启恢复。测试期间原始文件保持不变；该结果不代表真实设备或原文件写回已通过。
 
-后续仍需原文件的 SAF 安全写回（含外部修改冲突）、完整导出/系统分享集成、进程终止后文件交接和 Android 实机验收。当前没有向正式发布矩阵增加 Android 支持声明。
+后续仍需原文件的 SAF 安全写回（含外部修改冲突）、带资源导出/系统分享集成、另存桥的 Android 运行验收、进程终止后文件交接和 Android 实机验收。当前没有向正式发布矩阵增加 Android 支持声明。
 
-参考：[Android 文件访问](https://developer.android.com/training/data-storage/shared/documents-files)、[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient)、[AAPT2](https://developer.android.com/tools/aapt2)、[d8](https://developer.android.com/tools/d8)、[NDK 的其他构建系统](https://developer.android.com/ndk/guides/other_build_systems)。
+参考：[Android 文件访问](https://developer.android.com/training/data-storage/shared/documents-files)、[WebView 主 frame 消息](https://developer.android.com/reference/android/webkit/WebView#postWebMessage(android.webkit.WebMessage,%20android.net.Uri))、[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient)、[AAPT2](https://developer.android.com/tools/aapt2)、[d8](https://developer.android.com/tools/d8)、[NDK 的其他构建系统](https://developer.android.com/ndk/guides/other_build_systems)。
