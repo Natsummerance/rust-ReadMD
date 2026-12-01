@@ -176,7 +176,8 @@ final class DocumentExport {
         arm(task, PICKER_TIMEOUT);
         Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
-        picker.setType(task.snapshot.name.toLowerCase(java.util.Locale.ROOT).endsWith(".txt") ? "text/plain" : "text/markdown");
+        try { picker.setType(ExportStore.mimeType(task.snapshot.name)); }
+        catch (IOException invalid) { fail(task, task.saveRequest, "另存文件名无效；草稿仍保留"); return; }
         picker.putExtra(Intent.EXTRA_TITLE, task.snapshot.name);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         pickerTask = task;

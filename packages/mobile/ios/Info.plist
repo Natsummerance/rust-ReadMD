@@ -22,6 +22,8 @@
 	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于与同一局域网中的电脑配对，安全接力选中的文档。</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

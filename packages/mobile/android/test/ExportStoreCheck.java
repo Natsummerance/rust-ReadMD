@@ -52,6 +52,18 @@ public final class ExportStoreCheck {
                 }, () -> true), "provider write error propagated");
             }
             check(entries(directory) == 1, "successful and failed writes leave no private snapshot after close");
+            check("application/pdf".equals(ExportStore.mimeType("中文报告.PDF")), "PDF uses its native document MIME type");
+            check("text/markdown".equals(ExportStore.mimeType("notes.md")), "Markdown keeps its MIME type");
+            check("text/plain".equals(ExportStore.mimeType("notes.txt")), "text keeps its MIME type");
+            byte[] pdf = "%PDF-1.7\n\u0000\u00ff\n%%EOF".getBytes(StandardCharsets.ISO_8859_1);
+            try (ExportStore store = new ExportStore(directory, "报告.pdf", pdf.length)) {
+                store.append(0, encode(pdf)); store.seal(1);
+                ByteArrayOutputStream result = new ByteArrayOutputStream();
+                store.copyTo(result, () -> true);
+                store.verify(new ByteArrayInputStream(result.toByteArray()), () -> true);
+                check(Arrays.equals(pdf, result.toByteArray()), "binary PDF bytes are copied and verified unchanged");
+                rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(pdf, pdf.length - 1)), () -> true), "truncated PDF cannot be acknowledged");
+            }
             for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.html", "a.md\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
             }

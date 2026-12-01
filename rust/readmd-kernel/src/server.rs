@@ -671,6 +671,7 @@ pub const ROUTES: &[(&str, Handler)] = &[
     ("/api/collaboration/create", crate::collaboration_host::desktop),
     ("/api/collaboration/resume", crate::collaboration_host::desktop),
     ("/api/collaboration/session", crate::collaboration_host::desktop),
+    ("/api/mobile-handoff", crate::mobile_handoff::endpoint),
     ("/api/math/parse", crate::upgrade_api::math_parse),
     ("/api/math/context", crate::upgrade_api::math_context),
     ("/api/math/patch", crate::upgrade_api::math_patch),
@@ -1518,7 +1519,7 @@ fn authorize(app: &Arc<App>, req: &Request, local_port: u16) -> ApiResult<()> {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
         // Match the router's accepted trailing-slash aliases before dispatch.
-        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor") && !app_token_authorized(app, req) {
+        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor"|"/api/mobile-handoff") && !app_token_authorized(app, req) {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
     }
@@ -2036,6 +2037,27 @@ pub(crate) fn forget_authorized_save(path: &Path) {
 
 fn save_authorization(key: &str) -> Option<SaveAuthorization> {
     authorized_save_paths().lock().ok()?.get(key).cloned()
+}
+
+/// Capture only the exact already-opened document, preserving its observed base.
+/// This grants neither a parent directory nor any authority to write a return.
+pub(crate) fn handoff_source(app: &App, raw: &str, expected: &str) -> ApiResult<(PathBuf, String)> {
+    let path = py_abspath(raw);
+    if !PY_SAVE_EXTENSIONS.contains(&content::py_splitext_lower(raw).as_str()) {
+        return Err(ApiError::new(422, "handoff_document_type"));
+    }
+    let authorization = save_authorization(&real_key(&path)).ok_or_else(|| ApiError::new(403, "handoff_document_not_open"))?;
+    let _save = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gate = crate::document_operations::acquire(&app.paths.data_dir, Duration::from_secs(3))
+        .map_err(|e| ApiError::new(409, e.code()))?;
+    gate.verify_existing_identity(&path, &authorization.identity).map_err(|e| ApiError::new(409, e.code()))?;
+    let crate::document_operations::Observation::Regular(file) = crate::document_operations::observe(&path, crate::mobile_handoff::MAX_CONTENT as u64)
+        .map_err(|_| ApiError::new(409, "handoff_source_changed"))? else { return Err(ApiError::new(409, "handoff_source_changed")); };
+    let (base, _) = crate::text_encoding::detect_and_decode(file.bytes());
+    if authorization.revision != expected || document_revision(&base) != expected || file.fingerprint().identity != authorization.identity {
+        return Err(ApiError::new(409, "handoff_source_changed"));
+    }
+    Ok((path, base))
 }
 
 fn save_path_authorized(key: &str) -> bool {

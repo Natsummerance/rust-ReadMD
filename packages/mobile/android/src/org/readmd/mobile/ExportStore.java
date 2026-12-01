@@ -43,10 +43,16 @@ final class ExportStore implements AutoCloseable {
         if (name == null || name.isEmpty() || name.length() > 180 || name.startsWith(".")
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt)")) {
-            throw new IOException("另存文件名无效，只支持 Markdown 和 TXT 文件");
+                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf)")) {
+            throw new IOException("另存文件名无效，只支持 Markdown、TXT 和 PDF 文件");
         }
         return name;
+    }
+
+    static String mimeType(String name) throws IOException {
+        String lower = checkedName(name).toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        return lower.endsWith(".txt") ? "text/plain" : "text/markdown";
     }
 
     void append(int index, String encoded) throws IOException {

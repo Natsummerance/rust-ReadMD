@@ -62,6 +62,7 @@ pub const SOURCES: &[&str] = &[
     "js/features/diagram-repair.js",
     "js/features/document-history.js",
     "js/features/share.js",
+    "js/features/mobile-handoff.js",
     "js/features/collaboration.js",
     "js/features/convert.js",
     "js/features/media-transcribe.js",

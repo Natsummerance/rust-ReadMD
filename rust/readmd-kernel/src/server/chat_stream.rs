@@ -450,7 +450,7 @@ mod tests {
         let(socket,_)=listener.accept().unwrap();let(ready_tx,ready_rx)=std::sync::mpsc::channel();
         let host=std::thread::spawn(move||{
             let peer=Peer::watch_stream(&socket).unwrap();drop(peer);
-            ready_tx.send(()).unwrap();handle_connection(socket,app);
+            ready_tx.send(()).unwrap();handle_connection(socket,app,None);
         });
         ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
         let mut reader=std::io::BufReader::new(client.try_clone().unwrap());

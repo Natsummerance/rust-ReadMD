@@ -9,6 +9,7 @@ const reviewSource = fs.readFileSync(path.join(__dirname, '../assets/js/editor/r
 const exportSource = fs.readFileSync(path.join(__dirname, '../assets/js/features/export.js'), 'utf8');
 const clone = value => JSON.parse(JSON.stringify(value));
 function barrier() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
+const mobilePdfBytes = Buffer.from('%PDF-1.7\n%\xff\x80\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n', 'latin1');
 
 // Protocol double: verifies the adapter's ordering/consent and editor scope.
 // Filesystem freezing, output verification and SQLite atomicity have Rust tests.
@@ -19,6 +20,7 @@ async function fixture(settings = {}) {
     { id: 'A', from: 0, to: 4, original: 'A', replacement: 'AI A', decision: 'pending', application: 'applied', version: 1 },
     { id: 'B', from: 7, to: 11, original: 'B', replacement: 'AI B', decision: 'pending', application: 'applied', version: 1 },
   ] };
+  if (settings.noPending) snapshot.changes.forEach(change => { change.decision = 'accepted'; });
   if (settings.cjk) { snapshot.content = '中文 ' + snapshot.content; snapshot.changes.forEach(change => { change.from += 3; change.to += 3; }); }
   if (settings.oversized) { snapshot.content = 'a'.repeat(4 * 1024 * 1024 + 1); snapshot.changes = []; }
   const tab = { id: 'tab-a', path: 'A.md', name: 'A.md', original: snapshot.content, content: snapshot.content, isDirty: false, editGeneration: 0 };
@@ -30,15 +32,26 @@ async function fixture(settings = {}) {
   nodes.get('edit-area').value = snapshot.content;
   const listeners = new Map();
   const document = { getElementById: name => nodes.get(name) || null, querySelectorAll: () => [], createElement: node, addEventListener() {} };
-  const window = { READMD_ENGINE: 'rust', crypto: { randomUUID }, i18n: { t: (key, params) => key + (params ? JSON.stringify(params) : '') },
+  const window = { READMD_ENGINE: 'rust', READMD_MOBILE: settings.mobile === true, crypto: { randomUUID }, i18n: { t: (key, params) => key + (params ? JSON.stringify(params) : '') },
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
     dispatchEvent(event) { for (const listener of listeners.get(event.type) || []) listener(event); } };
+  if (settings.mobile) {
+    window.ReadMDRecovery = { flush: async () => { calls.push({ url: 'recovery', body: {} }); return !settings.recoveryFailure; } };
+    if (!settings.nativeMissing) window.ReadMDNativeSaveDocument = async (blob, name) => {
+      calls.push({ url: 'mobile-save', body: { name, type: blob.type, size: blob.size, bytes: Buffer.from(await blob.arrayBuffer()).toString('base64') } });
+      if (settings.holdMobileSave) { settings.holdMobileSave.entered.resolve(); await settings.holdMobileSave.release.promise; }
+      if (settings.nativeFailure) throw Error('secret provider write/readback failed');
+      return 'nativeOutcome' in settings ? settings.nativeOutcome : { saved: true, exportedCopy: true };
+    };
+  }
   const response = (data, ok = true) => ({ ok, status: ok ? 200 : 409, json: async () => clone(data) });
   async function fetch(url, opts) {
     const body = JSON.parse(opts.body); calls.push({ url, body: clone(body) });
     if (url === '/api/export/preview') {
       assert.ok(frozen.has(body.snapshot_id));
       assert.equal(frozen.get(body.snapshot_id).runtime_ready, true);
+      if (settings.holdPdfPreview) { settings.holdPdfPreview.entered.resolve(); await settings.holdPdfPreview.release.promise; }
+      if (settings.mobile) return response({ ok: true, format: 'pdf', mode: 'artifact', pages: 1, pdf: mobilePdfBytes.toString('base64'), warnings: [], ...settings.pdfPreview });
       return response({ ok: true, format: 'epub', warnings: [] });
     }
     if (url === '/api/review') {
@@ -100,11 +113,11 @@ async function fixture(settings = {}) {
     if (settings.loseCommitAck) throw new TypeError('secret dropped network connection');
     return response(committedReceipt);
   }
-  const context = vm.createContext({ window, document, state, TextEncoder, Uint32Array, AbortController, crypto: { randomUUID }, setTimeout, clearTimeout,
+  const context = vm.createContext({ window, document, state, TextEncoder, Uint32Array, Uint8Array, Blob, atob, AbortController, crypto: { randomUUID }, setTimeout, clearTimeout,
     CustomEvent: class { constructor(type, value) { this.type = type; Object.assign(this, value); } },
     $: name => nodes.get(name) || null, apiFetch: fetch, getActiveTab: () => state.tabs.find(item => item.id === state.activeTabId),
     getEditContent: () => nodes.get('edit-area').value, i18n: window.i18n, showToast: value => toasts.push(value), busy() {}, renderTabsBar() {}, updateUnloadGuard() {},
-    warnMessages: () => [], apiMessage: (data, fallback) => data.error_code || fallback, hasPy: true,
+    warnMessages: () => [], apiMessage: (data, fallback) => data.error_code || fallback, hasPy: !settings.mobile,
     py: { export_doc(format, payload) {
       if (!settings.oversized) throw new Error('Legacy export bypass');
       calls.push({ url: 'native-legacy', body: { format, ...clone(payload) } }); return { ok: true, path: 'large.' + format, warns: [] };
@@ -495,4 +508,138 @@ test('CJK SVG labels discovered after preview rendering show the existing font i
   assert.equal(app.calls.filter(call => call.body.action === 'prepare').length, 1); assert.equal(app.calls.filter(call => call.body.action === 'figures').length, 1); assert.equal(app.figureInputs.length, 1);
   assert.ok(app.calls.filter(call => ['runtime', 'commit'].includes(call.body.action)).every(call => call.body.snapshot_id === preview.body.snapshot_id));
   assert.equal(app.calls.find(call => call.url === 'capability').body.id, 'fonts');
+});
+
+function retainedMobileDraft(app) {
+  return clone({ path: app.tab.path, original: app.tab.original, content: app.tab.content, isDirty: app.tab.isDirty,
+    recoveryKey: app.tab.recoveryKey, recoveryContent: app.tab._recoveryContent });
+}
+function assertNoMobileReviewCommit(app) {
+  assert.equal(app.calls.some(call => call.url === '/api/export' || call.url === 'native-legacy'
+    || ['commit', 'reconcile', 'resolve'].includes(call.body.action)), false, 'a PDF copy never publishes a desktop output or accepts review changes');
+}
+
+test('mobile PDF exports the frozen artifact bytes only after recovery and native readback, retaining the dirty source', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf' });
+  app.tab.isDirty = true; app.tab.recoveryKey = 'keep-draft'; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot);
+  await app.run();
+  const preview = app.calls.find(call => call.url === '/api/export/preview');
+  const saved = app.calls.find(call => call.url === 'mobile-save');
+  assert.ok(preview); assert.equal(preview.body.snapshot_id, 'snapshot-1'); assert.equal(preview.body.delivery, undefined);
+  assert.deepEqual(saved.body, { name: 'A.pdf', type: 'application/pdf', size: mobilePdfBytes.length, bytes: mobilePdfBytes.toString('base64') });
+  assert.ok(app.calls.findIndex(call => call.url === 'recovery') < app.calls.indexOf(saved));
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
+  assert.equal(app.choices.length, 0); assertNoMobileReviewCommit(app);
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'discard']);
+  assert.equal(app.nodes.get('export-result').className, 'export-result ok');
+  assert.match(app.nodes.get('export-result').textContent, /storage\.draftKept/);
+});
+
+test('mobile PDF cannot accept pending changes even if a stale choice returns export', async () => {
+  const app = await fixture({ mobile: true, format: 'pdf', choice: 'export' });
+  const before = clone(app.snapshot); await app.run();
+  assert.deepEqual(app.snapshot, before);
+  assert.deepEqual(clone(app.choices[0].buttons.map(button => button.id)), ['review', 'cancel']);
+  assert.equal(app.calls.some(call => call.url === 'mobile-save' || call.url === '/api/export/preview'), false);
+  assert.equal(app.nodes.get('export-result').className.includes(' ok'), false);
+  assertNoMobileReviewCommit(app);
+});
+
+test('mobile PDF waits for the native acknowledgement and never adopts a late result over newer edits or pending AI changes', async () => {
+  const gate = { entered: barrier(), release: barrier() };
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdMobileSave: gate });
+  const exporting = app.run(), duplicate = app.run(); assert.equal(exporting, duplicate);
+  await gate.entered.promise;
+  assert.equal(app.nodes.get('export-result').className.includes(' ok'), false);
+  assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess')), false);
+  app.type('AI A / AI B + hand input'); await app.review.flush(app.tab);
+  const stamp = await app.review.capture(app.tab);
+  await app.review.propose([{ from: stamp.content.length, to: stamp.content.length, insert: ' / AI C' }], stamp, app.tab);
+  const current = app.tab.content;
+  const other = { id: 'other-mobile-tab', path: 'Other.md', content: 'Other typed text', original: 'Other original', isDirty: true };
+  app.state.tabs.push(other); app.state.activeTabId = other.id; app.nodes.get('edit-area').value = other.content;
+  gate.release.resolve(); await exporting;
+  assert.equal(app.tab.content, current); assert.ok(current.includes('hand input') && current.includes('AI C'));
+  assert.equal(other.content, 'Other typed text'); assert.equal(app.nodes.get('edit-area').value, other.content);
+  assert.equal(app.snapshot.changes.at(-1).decision, 'pending');
+  assert.equal(app.calls.filter(call => call.url === 'mobile-save').length, 1);
+  assertNoMobileReviewCommit(app);
+});
+
+for (const outcome of [
+  { name: 'picker cancellation', nativeOutcome: { canceled: true }, canceled: true },
+  { name: 'write/readback failure', nativeFailure: true },
+  { name: 'unverified save acknowledgement', nativeOutcome: { saved: true } },
+  { name: 'empty acknowledgement', nativeOutcome: null },
+]) test('mobile PDF ' + outcome.name + ' preserves the source and never reports success', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', ...outcome });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
+  assert.equal(app.nodes.get('export-result').className, outcome.canceled ? 'export-result' : 'export-result err');
+  assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess') || text.includes('secret')), false);
+  assertNoMobileReviewCommit(app);
+  assert.equal(app.calls.filter(call => call.body.action === 'discard').length, 1);
+});
+
+test('mobile PDF stops before native saving when recovery is not durable or its bridge is unavailable', async () => {
+  for (const setting of ['recoveryFailure', 'nativeMissing']) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', [setting]: true });
+    const before = clone(app.snapshot); await app.run();
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess')), false);
+    assert.deepEqual(app.snapshot, before); assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile PDF rejects page projections, malformed data, and oversized artifacts before opening a picker', async () => {
+  for (const pdfPreview of [
+    { format: 'docx' }, { mode: 'shared-layout' }, { pages: 0 }, { pages: 1.5 }, { pdf: null }, { pdf: '' },
+    { pdf: 'not base64' }, { pdf: '====' }, { pdf: Buffer.from('not a PDF').toString('base64') },
+    { pdf: 'A'.repeat(Math.ceil((32 * 1024 * 1024) / 3) * 4 + 4) },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfPreview });
+    await app.run();
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    assert.equal(app.nodes.get('export-result').className, 'export-result err');
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess')), false);
+    assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile PDF discards a late render without opening a picker or changing a reopened export panel', async () => {
+  for (const change of ['reopen', 'format']) {
+    const gate = { entered: barrier(), release: barrier() };
+    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdPdfPreview: gate });
+    const exporting = app.run(); await gate.entered.promise;
+    if (change === 'reopen') vm.runInContext('exportOpenEpoch++', app.context); else app.state.export.fmt = 'html';
+    app.nodes.get('export-result').textContent = 'new panel';
+    gate.release.resolve(); await exporting;
+    assert.equal(app.nodes.get('export-result').textContent, 'new panel');
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess')), false);
+    assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile PDF preserves a reopened panel while reporting an already verified saved copy', async () => {
+  const gate = { entered: barrier(), release: barrier() };
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdMobileSave: gate });
+  const exporting = app.run(); await gate.entered.promise;
+  vm.runInContext('exportOpenEpoch++', app.context);
+  app.nodes.get('export-result').textContent = 'new panel';
+  gate.release.resolve(); await exporting;
+  assert.equal(app.nodes.get('export-result').textContent, 'new panel');
+  assert.ok(app.toasts.some(text => text.includes('toast.exportSuccess') && text.includes('storage.draftKept')));
+  assertNoMobileReviewCommit(app);
+});
+
+test('mobile PDF render cancellation does not open a picker or claim an export failure', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfPreview: { ok: false, error_code: 'cancelled' } });
+  await app.run();
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+  assert.equal(app.nodes.get('export-result').textContent, 'task.cancelled');
+  assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess') || text.includes('toast.exportFailed')), false);
+  assertNoMobileReviewCommit(app);
 });

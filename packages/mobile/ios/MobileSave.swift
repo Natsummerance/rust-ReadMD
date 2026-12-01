@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-/// A bounded temporary snapshot for exporting a Markdown copy through Files.
+/// A bounded temporary snapshot for exporting a document copy through Files.
 final class MobileSave {
     private let directory: URL
     let file: URL
@@ -13,7 +13,7 @@ final class MobileSave {
     static let limit = 32 * 1024 * 1024
 
     init(name: String, size: Int) throws {
-        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt"]
+        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt", "pdf"]
         guard size >= 0, size <= Self.limit, !name.isEmpty, name.count <= 180,
               !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),

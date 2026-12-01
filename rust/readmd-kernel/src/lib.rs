@@ -65,6 +65,7 @@ pub mod document_assets;
 pub mod openapi_document;
 pub mod collaboration;
 pub mod collaboration_host;
+pub mod mobile_handoff;
 pub mod capabilities;
 pub mod document_intelligence;
 pub mod convert;
@@ -957,6 +958,7 @@ pub struct App {
     /// Ephemeral completion cache, observed latency and pooled HTTP transport.
     pub completion: ai_completion::Runtime,
     pub collaboration: collaboration_host::Runtime,
+    pub mobile_handoff: mobile_handoff::Runtime,
     office_views: office_preview::Views,
     pub(crate) math_context: math_context::Runtime,
     pub review: review::Service,
@@ -1092,6 +1094,7 @@ impl App {
             modules: Mutex::new(modules::Registry::fresh()),
             completion: ai_completion::Runtime::default(),
             collaboration: collaboration_host::Runtime::default(),
+            mobile_handoff: mobile_handoff::Runtime::default(),
             office_views: office_preview::Views::default(),
             math_context: math_context::Runtime::default(),
             review: review::Service::new(&paths.data_dir),

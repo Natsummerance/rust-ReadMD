@@ -850,6 +850,9 @@ fn plain(metadata: &fs::Metadata) -> bool {
     true
 }
 fn check_directory(path: &Path) -> Result<(), &'static str> {
+    #[cfg(target_os = "android")]
+    let opened = open_android(path, true)?;
+    #[cfg(not(target_os = "android"))]
     let opened = open_absolute(path)?;
     if !opened.file.metadata().map_err(|_| IO)?.is_dir() { return Err("export_snapshot_resource_path"); }
     Ok(())
@@ -887,7 +890,7 @@ pub(crate) fn read_absolute(path: &Path, maximum: usize) -> Result<Vec<u8>, &'st
     Ok(bytes)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn open_absolute(path: &Path) -> Result<Opened, &'static str> {
     use std::{ffi::CString, os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt}};
     if !path.is_absolute() { return Err("export_snapshot_resource_path"); }
@@ -916,6 +919,45 @@ fn open_absolute(path: &Path) -> Result<Opened, &'static str> {
     }
     Ok(Opened { file: current, _ancestors: ancestors })
 }
+
+// Android's application UID can traverse system ancestors such as /data, but
+// cannot open them for reading. O_PATH retains an anchored directory handle
+// without granting read access; each component still refuses symlinks.
+#[cfg(target_os = "android")]
+fn open_android(path: &Path, directory_only: bool) -> Result<Opened, &'static str> {
+    use std::{ffi::CString, os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt}};
+    if !path.is_absolute() { return Err("export_snapshot_resource_path"); }
+    let directory_flags = libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let file_flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    let root = unsafe { libc::open(c"/".as_ptr(), directory_flags) };
+    if root < 0 { return Err("export_snapshot_resource_path"); }
+    let mut current = unsafe { File::from_raw_fd(root) };
+    let mut ancestors = Vec::new();
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
+        match component {
+            Component::RootDir => (),
+            Component::Normal(part) => {
+                if !current.metadata().map_err(|_| IO)?.is_dir() { return Err("export_snapshot_resource_path"); }
+                let name = CString::new(part.as_bytes()).map_err(|_| "export_snapshot_resource_path")?;
+                let flags = if directory_only || components.peek().is_some() { directory_flags } else { file_flags };
+                let next = unsafe { libc::openat(current.as_raw_fd(), name.as_ptr(), flags) };
+                if next < 0 {
+                    let error = std::io::Error::last_os_error();
+                    return Err(if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                        "export_snapshot_resource_path"
+                    } else { "export_snapshot_resource_missing" });
+                }
+                ancestors.push(current); current = unsafe { File::from_raw_fd(next) };
+            }
+            _ => return Err("export_snapshot_resource_path"),
+        }
+    }
+    Ok(Opened { file: current, _ancestors: ancestors })
+}
+
+#[cfg(target_os = "android")]
+fn open_absolute(path: &Path) -> Result<Opened, &'static str> { open_android(path, false) }
 
 #[cfg(windows)]
 fn open_absolute(path: &Path) -> Result<Opened, &'static str> {
@@ -1077,7 +1119,7 @@ fn runtime_identity(data: &Path, assets: &Path, format: &str, options: &Value) -
             Err(_)=>json!({"engine":"rust"}),
         };
     }
-    let svg_root=application_assets_directory(&crate::paths::assets_dir())?.join("engines/resvg").join(crate::capability_packs::platform());
+    let svg_root=application_assets_directory(assets)?.join("engines/resvg").join(crate::capability_packs::platform());
     let svg_program=svg_root.join(if cfg!(windows){"resvg.exe"}else{"resvg"});
     engine["svg_worker"]=if svg_program.exists() {
         let bytes=read_absolute(&svg_program,MAX_SNAPSHOT_BYTES)?;

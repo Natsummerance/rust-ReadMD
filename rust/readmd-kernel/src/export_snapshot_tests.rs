@@ -48,6 +48,19 @@ impl Fixture {
     }
     fn read(&self) -> Value { self.review.handle(&json!({"action":"read","document_id":self.document["document_id"]})).unwrap() }
 }
+
+#[test]
+fn runtime_identity_uses_the_embedded_hosts_selected_assets() {
+    let fixture = Fixture::new("# Test\n");
+    let directory = fixture.assets.join("engines/resvg").join(crate::capability_packs::platform());
+    fs::create_dir_all(&directory).unwrap();
+    let worker = directory.join(if cfg!(windows) { "resvg.exe" } else { "resvg" });
+    fs::write(&worker, b"the selected host worker").unwrap();
+    fs::write(directory.join("lock.json"), b"the selected host lock").unwrap();
+    let (engine, _) = runtime_identity(&fixture.data, &fixture.assets, "pdf", &json!({})).unwrap();
+    assert_eq!(Path::new(engine["svg_worker"]["path"].as_str().unwrap()), worker);
+    assert_eq!(engine["svg_worker"]["sha256"], digest(b"the selected host worker"));
+}
 fn id(value: &Value) -> &str { value["snapshot_id"].as_str().unwrap() }
 
 #[test]
