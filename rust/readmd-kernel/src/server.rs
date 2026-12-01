@@ -502,7 +502,7 @@ fn accept_loop(listener: TcpListener, app: Arc<App>) {
                 let app = app.clone();
                 if std::thread::Builder::new()
                     .name("readmd-conn".into())
-                    .spawn(move || handle_connection(stream, app))
+                    .spawn(move || handle_connection(stream, app, None))
                     .is_err()
                 {
                     continue;
@@ -513,7 +513,7 @@ fn accept_loop(listener: TcpListener, app: Arc<App>) {
     }
 }
 
-fn handle_connection(stream: TcpStream, app: Arc<App>) {
+fn handle_connection(stream: TcpStream, app: Arc<App>, private_auth: Option<&str>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
     // Validate the Host port against this socket, including embedded mobile
@@ -533,6 +533,11 @@ fn handle_connection(stream: TcpStream, app: Arc<App>) {
             Ok(Some(req)) => req,
             _ => break,
         };
+        if private_auth.is_some_and(|expected| req.header("authorization") != Some(expected)) {
+            let response = Response::empty(401).header("WWW-Authenticate", r#"Basic realm="ReadMD Mobile""#).header("Cache-Control", "no-store");
+            let _ = write_response(&mut writer, &response, false, false);
+            break;
+        }
         if req.method == "POST" && matches!(req.path.trim_end_matches('/'), "/api/ai/complete" | "/api/ai/chat")
             && req.header("accept").is_some_and(|s| s.contains("text/event-stream")) {
             if let Err(error) = authorize(&app,&req,local_port) {
@@ -2119,6 +2124,21 @@ fn h_file(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     // `do_GET`'s blanket handler (`readmd.py:1059-1066`), i.e.
     // `500 text/plain; charset=utf-8` `"internal error"`.
     let path = py_abspath(&raw);
+    with_document_access(app, &path, false, || read_document(app, req, &raw, &path))
+}
+
+#[cfg(target_os = "ios")]
+mod ios_files;
+
+fn with_document_access<T>(_app: &App, _path: &Path, _writing: bool, operation: impl FnOnce() -> ApiResult<T>) -> ApiResult<T> {
+    #[cfg(target_os = "ios")]
+    if !_path.starts_with(&_app.paths.data_dir) {
+        return ios_files::coordinate(_path, _writing, operation);
+    }
+    operation()
+}
+
+fn read_document(app: &Arc<App>, req: &Request, raw: &str, path: &Path) -> ApiResult<Response> {
     if !path.is_file() {
         return Ok(Response::json_status(
             404,
@@ -2127,34 +2147,34 @@ fn h_file(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     }
     // Capture identity before describing outside the commit gate. A rename or
     // replacement during that work must not resurrect an obsolete path grant.
-    let opened_identity = if content::is_readable(&path) {
-        match crate::document_operations::observe_identity(&path) {
+    let opened_identity = if content::is_readable(path) {
+        match crate::document_operations::observe_identity(path) {
             Ok(crate::document_operations::IdentityObservation::Regular(identity)) => Some(identity),
             _ => None,
         }
     } else { None };
     let meta_only = req.q("meta") == Some("1");
-    let mut value = content::describe(app, &path, !meta_only)
+    let mut value = content::describe(app, path, !meta_only)
         .map_err(|_| ApiError::plain_text(500, "internal error"))?;
     if let Some(obj) = value.as_object_mut() {
         if let Some(original) = obj.get("original").and_then(Value::as_str).or_else(|| obj.get("content").and_then(Value::as_str)) {
             let revision = document_revision(original);
             obj.insert("revision".into(), json!(revision));
-        } else if content::is_readable(&path) {
-            if let Ok(original) = content::read_text(&path) { obj.insert("revision".into(), json!(document_revision(&original))); }
+        } else if content::is_readable(path) {
+            if let Ok(original) = content::read_text(path) { obj.insert("revision".into(), json!(document_revision(&original))); }
         }
         // `readmd.py:3029-3031` — `name`/`dir`/`path` are cut out of the string
         // the client sent, not of the resolved path.
-        obj.insert("dir".into(), json!(py_dirname(&raw)));
-        obj.insert("name".into(), json!(py_basename(&raw)));
-        obj.insert("path".into(), json!(raw.as_str()));
+        obj.insert("dir".into(), json!(py_dirname(raw)));
+        obj.insert("name".into(), json!(py_basename(raw)));
+        obj.insert("path".into(), json!(raw));
         obj.insert("absPath".into(), json!(path.to_string_lossy()));
-        obj.insert("mtime".into(), json!(content::modified_millis(&path) as f64 / 1000.0));
-        obj.insert("mtimeMs".into(), json!(content::modified_millis(&path)));
-        obj.insert("is_code".into(), json!(content::kind_of(&path) == "code"));
-        obj.insert("code_lang".into(), json!(content::ext_of(&path)));
+        obj.insert("mtime".into(), json!(content::modified_millis(path) as f64 / 1000.0));
+        obj.insert("mtimeMs".into(), json!(content::modified_millis(path)));
+        obj.insert("is_code".into(), json!(content::kind_of(path) == "code"));
+        obj.insert("code_lang".into(), json!(content::ext_of(path)));
         let converted = obj.get("converted").and_then(|v| v.as_bool()).unwrap_or(false);
-        obj.insert("is_markdown".into(), json!(converted || content::kind_of(&path) == "markdown"));
+        obj.insert("is_markdown".into(), json!(converted || content::kind_of(path) == "markdown"));
         if converted {
             obj.insert("binary".into(), json!(false));
         }
@@ -2172,24 +2192,24 @@ fn h_file(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
         if crate::review_api::pending_rename(app, &path)?.is_some() {
             return Err(ApiError::new(409, "rename_recovery_pending"));
         }
-        gate.verify_existing_identity(&path, &identity).map_err(|e| ApiError::new(409, e.code()))?;
-        let actual = content::read_text(&path).map_err(|_| ApiError::new(409, "document_operation_revision_changed"))?;
+        gate.verify_existing_identity(path, &identity).map_err(|e| ApiError::new(409, e.code()))?;
+        let actual = content::read_text(path).map_err(|_| ApiError::new(409, "document_operation_revision_changed"))?;
         let actual_revision = document_revision(&actual);
         if value.get("revision").and_then(Value::as_str) != Some(actual_revision.as_str()) {
             return Err(ApiError::new(409, "document_operation_revision_changed"));
         }
         if let Ok(crate::document_operations::Observation::Regular(file)) =
-            crate::document_operations::observe(&path, crate::document_operations::MAX_CAPTURE_BYTES) {
+            crate::document_operations::observe(path, crate::document_operations::MAX_CAPTURE_BYTES) {
             if file.fingerprint().identity != identity { return Err(ApiError::new(409, "document_operation_identity_changed")); }
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("disk_revision".into(), json!(file.fingerprint().revision.as_str()));
                 obj.insert("identity".into(), json!(file.fingerprint().identity.as_str()));
             }
         }
-        remember_authorized_save_verified(&path, identity, actual_revision);
+        remember_authorized_save_verified(path, identity, actual_revision);
     }
     if !meta_only {
-        let display = app.paths.display_path(&path);
+        let display = app.paths.display_path(path);
         let title = value.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let _ = app.store.touch_recent(&display, &title);
     }
@@ -2535,10 +2555,15 @@ fn h_save(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     // `readmd.py:3544` — `os.path.realpath(os.path.normpath(path))`; the kernel
     // applies the second `unquote()` only to the *query* `p`, never to a body
     // field, so this is the raw typed string.
+    let requested = py_abspath(&raw_path);
+    with_document_access(app, &requested, true, || save_document_request(app, &requested, &payload, &text, &enc, expected_mtime))
+}
+
+fn save_document_request(app: &Arc<App>, requested: &Path, payload: &Value, text: &str, enc: &str, expected_mtime: Option<f64>) -> ApiResult<Response> {
     let _save_guard = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gate = crate::document_operations::acquire(&app.paths.data_dir, Duration::from_secs(3))
         .map_err(|e| ApiError::new(409, e.code()))?;
-    let safe_path = paths::canonicalize_or_clean(&py_abspath(&raw_path));
+    let safe_path = paths::canonicalize_or_clean(requested);
     let safe_key = real_key(&safe_path);
     if crate::review_api::pending_rename(app, &safe_path)?.is_some() {
         return Err(ApiError::new(409, "rename_recovery_pending"));
@@ -2564,7 +2589,7 @@ fn h_save(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     // `readmd.py:3545-3553` — a save-authorized origin authorizes an
     // `AI*`-prefixed sibling in the same directory.
     if !authorized {
-        if let Ok(origin) = py_or_string(&payload, &["origin_path", "source_file"], "") {
+        if let Ok(origin) = py_or_string(payload, &["origin_path", "source_file"], "") {
             if !origin.is_empty() {
                 let safe_origin = paths::canonicalize_or_clean(&py_abspath(&origin));
                 let valid_origin = save_authorization(&real_key(&safe_origin)).is_some_and(|previous| {
@@ -2617,14 +2642,14 @@ fn h_save(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
         }
     }
     if payload.get("assets").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
-        return save_document_assets_locked(app, &payload, &safe_path, expected_mtime, require_new, &gate, &target_expectation);
+        return save_document_assets_locked(app, payload, &safe_path, expected_mtime, require_new, &gate, &target_expectation);
     }
     // Prepare the durable review receipt before the file commit. Existing
     // callers without a review session retain their legacy response shape.
-    let mut review_save=crate::review_api::SaveGuard::prepare(app,&payload,&safe_path,&text,&[])?;
+    let mut review_save=crate::review_api::SaveGuard::prepare(app,payload,&safe_path,text,&[])?;
     if let Some(guard)=&review_save {guard.verify_target()?;}
     verify_save_target(app, &gate, &safe_path, &target_expectation)?;
-    let mut result = save_text_atomic_inner(&safe_path, &text, &enc, expected_mtime, &app.paths.data_dir, require_new);
+    let mut result = save_text_atomic_inner(&safe_path, text, enc, expected_mtime, &app.paths.data_dir, require_new);
     if result["ok"]==true {
         remember_authorized_save(&safe_path);
         if let Some(guard)=review_save.as_mut() {
@@ -3817,6 +3842,10 @@ impl Drop for EmbeddedServer {
     }
 }
 pub fn start_embedded(app: Arc<App>) -> std::io::Result<EmbeddedServer> {
+    start_embedded_with_auth(app, None)
+}
+
+pub(crate) fn start_embedded_with_auth(app: Arc<App>, private_auth: Option<String>) -> std::io::Result<EmbeddedServer> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -3831,7 +3860,8 @@ pub fn start_embedded(app: Arc<App>) -> std::io::Result<EmbeddedServer> {
                     if stream.set_nonblocking(false).is_err() { continue; }
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
                     let app = app.clone();
-                    let _ = std::thread::Builder::new().name("readmd-mobile-conn".into()).spawn(move || handle_connection(stream, app));
+                    let auth = private_auth.clone();
+                    let _ = std::thread::Builder::new().name("readmd-mobile-conn".into()).spawn(move || handle_connection(stream, app, auth.as_deref()));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
                 Err(_) => break,

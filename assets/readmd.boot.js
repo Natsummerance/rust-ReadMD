@@ -2090,6 +2090,42 @@ async function ensureModule(name, timeoutMs) {
 
 let tabRenderEpoch = 0;
 
+// A read owns a temporary native reference until a visible tab adopts it.
+// Reopening an existing tab must not accumulate references to the same file.
+window.ReadMDDocumentAccess = (() => {
+  const held = new Map();
+  const bridge = () => window.webkit?.messageHandlers?.readmdDocumentAccess;
+  async function releasePath(path) {
+    try { await bridge()?.postMessage({ action: 'release', path }); }
+    catch (error) { console.warn('Document access release failed', error); }
+  }
+  async function acquire(path) {
+    const native = bridge();
+    if (!native || !path) return { path, attach() {}, async release() {} };
+    const retained = await native.postMessage({ action: 'retain', path });
+    let owned = true;
+    return { path: retained,
+      attach(tab) {
+        if (!owned || held.get(tab) === retained) return;
+        const previous = held.get(tab);
+        held.set(tab, retained);
+        owned = false;
+        if (previous) void releasePath(previous);
+      },
+      async release() { if (owned) { owned = false; await releasePath(retained); } }
+    };
+  }
+  async function releaseTabs(tabs) {
+    const paths = tabs.flatMap(tab => {
+      const path = held.get(tab);
+      held.delete(tab);
+      return path ? [path] : [];
+    });
+    await Promise.all(paths.map(releasePath));
+  }
+  return { acquire, releaseTabs, releaseSelection: releasePath };
+})();
+
 function getActiveTab() {
   return state.tabs.find(t => t.id === state.activeTabId) || null;
 }
@@ -3104,6 +3140,7 @@ async function closeTab(tabId, force = false, trigger = 'programmatic') {
   if (window.ReadMDSession?.closeTabs) {
     if (!await window.ReadMDSession.closeTabs([tab], remove, accepted, trigger)) return;
   } else remove();
+  await window.ReadMDDocumentAccess.releaseTabs([tab]);
   // Replace the old close buttons as soon as the session acknowledges removal.
   // Detaching a shared page or rendering its neighbour may take another frame.
   renderTabsBar();
@@ -3162,6 +3199,7 @@ async function closeOtherTabs(keepTabId) {
   if (window.ReadMDSession?.closeTabs) {
     if (!await window.ReadMDSession.closeTabs(candidates.filter(tab => tab !== keepTab), remove, accepted, 'others')) return;
   } else remove();
+  await window.ReadMDDocumentAccess.releaseTabs(candidates.filter(tab => tab !== keepTab));
   for (const tab of discardedShared) if (window.ReadMDRecovery) await window.ReadMDRecovery.discard(tab);
   for (const tab of candidates) if (tab !== keepTab) await window.ReadMDCollaborationShare?.detach(tab,discardedShared.has(tab));
   await renderActiveTab({ restoreScroll: true });
@@ -3200,6 +3238,7 @@ async function closeAllTabs() {
   if (window.ReadMDSession?.closeTabs) {
     if (!await window.ReadMDSession.closeTabs(candidates, remove, accepted, 'all')) return;
   } else remove();
+  await window.ReadMDDocumentAccess.releaseTabs(candidates);
   for (const tab of discardedShared) if (window.ReadMDRecovery) await window.ReadMDRecovery.discard(tab);
   for (const tab of candidates) await window.ReadMDCollaborationShare?.detach(tab,discardedShared.has(tab));
   renderTabsBar();
@@ -3479,11 +3518,13 @@ async function closeAllTabs() {
     const descriptor = tab?._restoreDescriptor;
     if (!descriptor || tab._recoveryRetrying || !state.tabs.includes(tab)) return false;
     tab._recoveryRetrying = true;
+    let access;
     try {
       const drafts = await window.ReadMDRecovery.sessionDrafts([descriptor.key]), draft = drafts.get(descriptor.key);
       if (typeof draft?.content !== 'string') return false;
       let file = null;
       if (descriptor.path) {
+        access = await window.ReadMDDocumentAccess.acquire(descriptor.path);
         const response = await apiFetch('/api/file?p=' + encodeURIComponent(descriptor.path));
         if (!response.ok) return false;
         file = await response.json();
@@ -3493,6 +3534,8 @@ async function closeAllTabs() {
       await window.ReadMDReview?.restore(restored);
       if (restored._reviewRestorePending || !state.tabs.includes(tab) || protectedDescriptors.get(descriptor.key) !== descriptor) return false;
       state.tabs[state.tabs.indexOf(tab)] = restored;
+      access?.attach(restored);
+      await window.ReadMDDocumentAccess.releaseTabs([tab]);
       protectedDescriptors.delete(descriptor.key);
       eligible = !nativeCas() || (baseEligible && (!protectedDescriptors.size || recoveryGuards));
       if (state.activeTabId === restored.id) {
@@ -3502,12 +3545,13 @@ async function closeAllTabs() {
       renderTabsBar();
       return true;
     } catch (_) { return false; }
-    finally { delete tab._recoveryRetrying; }
+    finally { await access?.release(); delete tab._recoveryRetrying; }
   }
   async function restore(initialFile) {
     const epoch = documentLoadEpoch;
     const untouched = () => epoch === documentLoadEpoch && state.tabs.length === 0 && state.mode === 'welcome';
     let nativeRead = false, applied = false, faithful = false;
+    const documentAccess = [];
     try {
       let stored;
       if (nativeCas()) {
@@ -3578,7 +3622,13 @@ async function closeAllTabs() {
                 ? window.ReadMDOffice.createTab(descriptor)
                 : protectedTab(descriptor, originalRows.get(descriptor.key));
             const open = async path => {
-              try { const response = await apiFetch('/api/file?p=' + encodeURIComponent(path)); unavailableStatus = response.status; return response.ok ? await response.json() : null; }
+              try {
+                const access = await window.ReadMDDocumentAccess.acquire(path);
+                documentAccess.push(access);
+                const response = await apiFetch('/api/file?p=' + encodeURIComponent(path));
+                unavailableStatus = response.status;
+                return response.ok ? await response.json() : null;
+              }
               catch (_) { return null; }
             };
             if (pending?.refactor) {
@@ -3628,6 +3678,10 @@ async function closeAllTabs() {
           restored.push(...group.filter(Boolean));
         }
         state.tabs = restored;
+        for (const access of documentAccess) {
+          const tab = restored.find(tab => tab.path && normalizePath(tab.path) === normalizePath(access.path));
+          if (tab) access.attach(tab);
+        }
         // A known generic body remains visible if preserving its competing
         // review view fails. Its existing recovery barriers keep it protected.
         if (window.ReadMDReview) for (const tab of restored)
@@ -3654,6 +3708,7 @@ async function closeAllTabs() {
         } else await openInitialFile(initialFile, { _sessionRestoring: true, _sessionQueued: true });
       }
     } finally {
+      await Promise.all(documentAccess.map(access => access.release()));
       ready = true;
       baseEligible = nativeRead && applied && faithful;
       eligible = !nativeCas() || (baseEligible && (!protectedDescriptors.size || recoveryGuards));
@@ -8249,7 +8304,9 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
   // document epochs by design.
   const loadEpoch = beginDocumentLoad();
   setProgress(8);
+  let documentAccess;
   try {
+    documentAccess = await window.ReadMDDocumentAccess?.acquire(path);
     const r = await apiFetch('/api/file?p=' + encodeURIComponent(path));
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
@@ -8314,6 +8371,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         : 0;
       const previousScroll = wasActive ? ($('content')?.scrollTop || 0) : (existingTab.scrollPos || 0);
       Object.assign(existingTab, fileFields, { isDirty: false, editorState: null, editorCompartments: null });
+      documentAccess?.attach(existingTab);
       delete existingTab._restoreUnavailable;
       await window.ReadMDReview?.restore(existingTab);
       if (!isDocumentLoadCurrent(loadEpoch)) return;
@@ -8353,6 +8411,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         isVirtual: false,
       };
       state.tabs.push(newTab);
+      documentAccess?.attach(newTab);
       state.activeTabId = newTab.id;
       await window.ReadMDReview?.restore(newTab);
       if (!isDocumentLoadCurrent(loadEpoch)) return;
@@ -8388,7 +8447,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
     console.error(e);
     showToast((_t('toast.loadFailed') || '加载失败：') + e.message);
     setProgress(0);
-  }
+  } finally { await documentAccess?.release(); }
 }
 /* ---------------- 外部唤起（单实例常驻：托盘 / 双击 .md） ---------------- */
 
@@ -11780,6 +11839,16 @@ async function openDocumentPath(path, options = {}) {
 }
 
 async function loadFileDialog() {
+  const picker = window.webkit?.messageHandlers?.readmdPickDocument;
+  if (picker) {
+    let path;
+    try {
+      path = await picker.postMessage(null);
+      if (path) await openDocumentPath(path, { browserCopy: false });
+    } catch (error) { showToast(window.i18n.t('audit.openFailed', { error: error.message })); }
+    finally { if (path) await window.ReadMDDocumentAccess?.releaseSelection(path); }
+    return;
+  }
   if (hasPy) {
     try {
       const p = await py.choose_file();

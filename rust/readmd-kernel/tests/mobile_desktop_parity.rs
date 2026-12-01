@@ -1,6 +1,6 @@
 #![cfg(feature = "mobile-ffi")]
 
-use readmd_kernel::mobile_ffi::{readmd_kernel_free, readmd_kernel_start, readmd_kernel_stop};
+use readmd_kernel::mobile_ffi::{readmd_kernel_free, readmd_kernel_start_private, readmd_kernel_stop};
 use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
 use std::fs;
@@ -10,13 +10,14 @@ use std::path::Path;
 struct MobileKernel {
     origin: String,
     token: String,
+    authorization: String,
 }
 
 impl MobileKernel {
     fn start(data: &Path, assets: &Path) -> Self {
         let data = CString::new(data.to_str().unwrap()).unwrap();
         let assets = CString::new(assets.to_str().unwrap()).unwrap();
-        let ptr = unsafe { readmd_kernel_start(data.as_ptr(), assets.as_ptr()) };
+        let ptr = unsafe { readmd_kernel_start_private(data.as_ptr(), assets.as_ptr()) };
         assert!(!ptr.is_null());
         let started = unsafe { serde_json::from_slice::<Value>(CStr::from_ptr(ptr).to_bytes()) };
         unsafe { readmd_kernel_free(ptr) };
@@ -27,7 +28,11 @@ impl MobileKernel {
             .unwrap()
             .trim_end_matches('/')
             .to_string();
-        let index = ureq::get(&origin).call().unwrap().into_string().unwrap();
+        let password = started["password"].as_str().unwrap();
+        use base64::Engine as _;
+        let authorization = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("readmd:{password}")));
+        assert!(matches!(ureq::get(&origin).call(), Err(ureq::Error::Status(401, _))));
+        let index = ureq::get(&origin).set("Authorization", &authorization).call().unwrap().into_string().unwrap();
         let (_, tail) = index
             .split_once("<meta name=\"readmd-app-token\" content=\"")
             .unwrap();
@@ -36,11 +41,13 @@ impl MobileKernel {
         Self {
             origin,
             token: token.to_string(),
+            authorization,
         }
     }
 
     fn open(&self, file: &Path) -> Value {
         ureq::get(&format!("{}/api/file", self.origin))
+            .set("Authorization", &self.authorization)
             .query("p", file.to_str().unwrap())
             .call()
             .unwrap()
@@ -63,6 +70,7 @@ impl MobileKernel {
 
     fn post(&self, route: &str, data: Value) -> (u16, Value) {
         let response = ureq::post(&format!("{}{route}", self.origin))
+            .set("Authorization", &self.authorization)
             .set("Origin", &self.origin)
             .set("X-ReadMD-App-Token", &self.token)
             .send_json(data);
@@ -103,7 +111,7 @@ fn mobile_host_opens_saves_reopens_exports_and_protects_external_changes() {
     )
     .unwrap();
     let data = root.path().join("user");
-    let docs = data.join("documents");
+    let docs = root.path().join("external");
     fs::create_dir_all(&docs).unwrap();
     let file = docs.join("实验记录😀.md");
     let old = "# 北窗记录\r\n\r\n第一段。\r\n";
@@ -115,7 +123,7 @@ fn mobile_host_opens_saves_reopens_exports_and_protects_external_changes() {
     // accepted socket used to truncate the UI bundle while still returning 200.
     let asset = vec![0x5a; 4 * 1024 * 1024];
     fs::write(assets.join("large.bin"), &asset).unwrap();
-    let response = ureq::get(&format!("{}/assets/large.bin", app.origin)).call().unwrap();
+    let response = ureq::get(&format!("{}/assets/large.bin", app.origin)).set("Authorization", &app.authorization).call().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(80));
     let mut received = Vec::new();
     response.into_reader().read_to_end(&mut received).unwrap();
@@ -188,6 +196,7 @@ fn mobile_host_opens_saves_reopens_exports_and_protects_external_changes() {
     )
     .unwrap();
     let converted: Value = ureq::get(&format!("{}/api/convert", app.origin))
+        .set("Authorization", &app.authorization)
         .query("p", incoming.to_str().unwrap())
         .call()
         .unwrap()

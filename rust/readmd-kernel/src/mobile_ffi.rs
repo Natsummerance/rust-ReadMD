@@ -12,6 +12,19 @@ static SERVER: Mutex<Option<crate::server::EmbeddedServer>> = Mutex::new(None);
 /// call's lifetime. Release the return value only via readmd_kernel_free.
 #[no_mangle]
 pub unsafe extern "C" fn readmd_kernel_start(data: *const c_char, assets: *const c_char) -> *mut c_char {
+    unsafe { start(data, assets, false) }
+}
+
+/// Starts an isolated native WebView session. The returned password stays in
+/// the host process and is supplied only for the kernel's HTTP challenge.
+/// # Safety
+/// The pointer and ownership requirements are identical to readmd_kernel_start.
+#[no_mangle]
+pub unsafe extern "C" fn readmd_kernel_start_private(data: *const c_char, assets: *const c_char) -> *mut c_char {
+    unsafe { start(data, assets, true) }
+}
+
+unsafe fn start(data: *const c_char, assets: *const c_char, private: bool) -> *mut c_char {
     let result = std::panic::catch_unwind(|| -> Result<serde_json::Value, &'static str> {
         if data.is_null() || assets.is_null() { return Err("invalid_directory"); }
         let data = unsafe { CStr::from_ptr(data) }.to_str().map_err(|_| "invalid_directory")?;
@@ -25,8 +38,12 @@ pub unsafe extern "C" fn readmd_kernel_start(data: *const c_char, assets: *const
         std::fs::create_dir_all(&workspace).map_err(|_| "data_directory_unavailable")?;
         let paths = crate::paths::AppPaths::with_dirs(data, &workspace, assets);
         let app = Arc::new(crate::App::bootstrap(paths).map_err(|_| "kernel_bootstrap_failed")?);
-        let running = crate::server::start_embedded(app).map_err(|_| "kernel_start_failed")?;
-        let value = json!({"ok":true,"url":format!("http://127.0.0.1:{}/",running.port)});
+        use base64::Engine as _;
+        let password = private.then(|| uuid::Uuid::new_v4().simple().to_string());
+        let auth = password.as_ref().map(|p| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("readmd:{p}"))));
+        let running = crate::server::start_embedded_with_auth(app, auth).map_err(|_| "kernel_start_failed")?;
+        let mut value = json!({"ok":true,"url":format!("http://127.0.0.1:{}/",running.port)});
+        if let Some(password) = password { value["password"] = password.into(); }
         *server = Some(running); Ok(value)
     });
     let value = match result { Ok(Ok(v)) => v, Ok(Err(code)) => json!({"ok":false,"error_code":code}), Err(_) => json!({"ok":false,"error_code":"kernel_panicked"}) };

@@ -1,0 +1,9 @@
+PRODUCT_NAME = ReadMD
+PRODUCT_BUNDLE_IDENTIFIER = org.readmd.mobile
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+INFOPLIST_FILE = Info.plist
+MARKETING_VERSION = 0.0.7
+CURRENT_PROJECT_VERSION = 1
+SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../include"
+OTHER_LDFLAGS = "$(READMD_RUST_LIBRARY)" -framework Security -framework SystemConfiguration -lc++ -lz

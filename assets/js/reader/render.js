@@ -185,7 +185,9 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
   // document epochs by design.
   const loadEpoch = beginDocumentLoad();
   setProgress(8);
+  let documentAccess;
   try {
+    documentAccess = await window.ReadMDDocumentAccess?.acquire(path);
     const r = await apiFetch('/api/file?p=' + encodeURIComponent(path));
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
@@ -250,6 +252,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         : 0;
       const previousScroll = wasActive ? ($('content')?.scrollTop || 0) : (existingTab.scrollPos || 0);
       Object.assign(existingTab, fileFields, { isDirty: false, editorState: null, editorCompartments: null });
+      documentAccess?.attach(existingTab);
       delete existingTab._restoreUnavailable;
       await window.ReadMDReview?.restore(existingTab);
       if (!isDocumentLoadCurrent(loadEpoch)) return;
@@ -289,6 +292,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         isVirtual: false,
       };
       state.tabs.push(newTab);
+      documentAccess?.attach(newTab);
       state.activeTabId = newTab.id;
       await window.ReadMDReview?.restore(newTab);
       if (!isDocumentLoadCurrent(loadEpoch)) return;
@@ -324,7 +328,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
     console.error(e);
     showToast((_t('toast.loadFailed') || '加载失败：') + e.message);
     setProgress(0);
-  }
+  } finally { await documentAccess?.release(); }
 }
 /* ---------------- 外部唤起（单实例常驻：托盘 / 双击 .md） ---------------- */
 
@@ -3716,6 +3720,16 @@ async function openDocumentPath(path, options = {}) {
 }
 
 async function loadFileDialog() {
+  const picker = window.webkit?.messageHandlers?.readmdPickDocument;
+  if (picker) {
+    let path;
+    try {
+      path = await picker.postMessage(null);
+      if (path) await openDocumentPath(path, { browserCopy: false });
+    } catch (error) { showToast(window.i18n.t('audit.openFailed', { error: error.message })); }
+    finally { if (path) await window.ReadMDDocumentAccess?.releaseSelection(path); }
+    return;
+  }
   if (hasPy) {
     try {
       const p = await py.choose_file();

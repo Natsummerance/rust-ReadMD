@@ -1,0 +1,31 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  100000000000000000000001 = {isa = PBXProject; buildConfigurationList = 10000000000000000000000A; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 100000000000000000000002; productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004); };
+  100000000000000000000002 = {isa = PBXGroup; children = (200000000000000000000001,200000000000000000000002,200000000000000000000003,200000000000000000000004,200000000000000000000005,100000000000000000000003); sourceTree = "<group>"; };
+  100000000000000000000003 = {isa = PBXGroup; children = (200000000000000000000006); name = Products; sourceTree = "<group>"; };
+  100000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 10000000000000000000000B; buildPhases = (100000000000000000000005,100000000000000000000006); buildRules = (); dependencies = (); name = ReadMD; productName = ReadMD; productReference = 200000000000000000000006; productType = "com.apple.product-type.application"; };
+  100000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (300000000000000000000001,300000000000000000000002,300000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
+  100000000000000000000006 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (300000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
+  200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+  200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Documents.swift; sourceTree = "<group>"; };
+  200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reader.swift; sourceTree = "<group>"; };
+  200000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../../../assets; sourceTree = "<group>"; };
+  200000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+  200000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = ReadMD.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  300000000000000000000001 = {isa = PBXBuildFile; fileRef = 200000000000000000000001; };
+  300000000000000000000002 = {isa = PBXBuildFile; fileRef = 200000000000000000000002; };
+  300000000000000000000003 = {isa = PBXBuildFile; fileRef = 200000000000000000000003; };
+  300000000000000000000004 = {isa = PBXBuildFile; fileRef = 200000000000000000000004; };
+  10000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (400000000000000000000001,400000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  10000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (400000000000000000000003,400000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  400000000000000000000001 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; }; };
+  400000000000000000000002 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; }; };
+  400000000000000000000003 = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000007; name = Debug; buildSettings = {}; };
+  400000000000000000000004 = {isa = XCBuildConfiguration; baseConfigurationReference = 200000000000000000000007; name = Release; buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-O"; }; };
+  200000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ReadMD.xcconfig; sourceTree = "<group>"; };
+ };
+ rootObject = 100000000000000000000001;
+}
