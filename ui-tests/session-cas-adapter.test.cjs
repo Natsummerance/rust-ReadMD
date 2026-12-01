@@ -73,8 +73,8 @@ async function app(options = {}) {
     mode: options.cold ? 'welcome' : 'file', editing: false, folder: '', pagination: { enabled: false }, scrollPos: {} };
   const listen = (type, callback) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(callback); };
   const document = { body: { inert: false }, readyState: 'loading', activeElement: null, hidden: false,
-    getElementById: () => null, addEventListener: listen, createElement: () => ({ setAttribute() {}, addEventListener() {} }) };
-  const window = { READMD_ENGINE: options.legacy ? 'legacy' : 'rust', crypto: { randomUUID }, i18n: { t: key => key },
+    getElementById: () => null, addEventListener: listen, querySelectorAll: () => [], createElement: () => ({ setAttribute() {}, addEventListener() {} }) };
+  const window = { READMD_ENGINE: options.legacy ? 'legacy' : 'rust', READMD_MOBILE: options.mobile === true, crypto: { randomUUID }, i18n: { t: key => key },
     addEventListener: listen, dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); },
     ReadMDAiHarness: { pauseTab: async () => true, reserveTabForRename: async () => true, releaseTab() {} },
     ReadMDRecovery: {
@@ -151,6 +151,64 @@ async function app(options = {}) {
       return window.ReadMDReview.snapshot(owner);
     } };
 }
+
+scenario('mobile copy provenance survives acknowledged session restart without reclassifying originals', async () => {
+  const a = await app({ mobile: true }); a.first.browserCopy = true;
+  assert.equal(await a.window.ReadMDSession.flush(), true);
+  assert.equal(a.server.value.tabs.find(tab => tab.path === A).browserCopy, true);
+  assert.equal(a.server.value.tabs.find(tab => tab.path === B).browserCopy, undefined);
+  const restarted = await app({ server: a.server, cold: true, mobile: true });
+  const copy = restarted.state.tabs.find(tab => tab.path === A), original = restarted.state.tabs.find(tab => tab.path === B);
+  assert.equal(copy.browserCopy, true); assert.match(copy.title, /应用内副本/);
+  assert.equal(original.browserCopy, false); assert.equal(original.title, 'B.md');
+  assert.equal(restarted.state.browserCopy, true);
+  assert.equal(await restarted.window.ReadMDSession.flush(), true);
+  assert.equal(a.server.value.tabs.find(tab => tab.path === A).browserCopy, true);
+});
+
+scenario('reopening an already known copy preserves its provenance unless the caller explicitly selects an original', async () => {
+  const a = await app({ mobile: true, reader: true }); a.first.browserCopy = true;
+  await a.context.loadFile(A);
+  assert.equal(a.first.browserCopy, true); assert.match(a.first.title, /应用内副本/);
+  await a.context.loadFile(A, { force: true, browserCopy: false });
+  assert.equal(a.first.browserCopy, false); assert.equal(a.first.title, 'A.md');
+});
+
+scenario('malformed copy provenance cannot make a recovered native session writable', async () => {
+  const a = await app({ server: backend(session([descriptor(A, { browserCopy: 'true' })])), cold: true, mobile: true });
+  assert.equal(a.state.tabs[0].browserCopy, false);
+  assert.equal(await a.window.ReadMDSession.flush(), false); assert.equal(a.posts().length, 0);
+});
+
+scenario('language changes update copy titles in place without changing originals, focus or saved state', async () => {
+  const a = await app({ mobile: true });
+  a.first.browserCopy = true; a.first.title = 'A.md (应用内副本)';
+  a.second.title = 'Original custom title';
+  const renamed = { ...a.first, id: 'copy-being-renamed', name: 'C.md', title: 'C.md (应用内副本)' }; a.state.tabs.push(renamed);
+  const title = { textContent: a.first.title }, originalTitle = { textContent: a.second.title };
+  const renameInput = { value: 'Unfinished name', selectionStart: 3 }, pendingTitle = { textContent: renamed.title };
+  const row = (tab, label, input) => ({ dataset: { tabId: tab.id },
+    setAttribute() {}, removeAttribute() {}, querySelector(selector) {
+      return selector === '.tab-title' ? label : selector === '.tab-title-input' ? input : null;
+    } });
+  const dropdownLabel = { textContent: a.first.title };
+  a.document.querySelectorAll = selector => selector === '#doc-tabs-bar .tab-item'
+    ? [row(a.first, title), row(a.second, originalTitle), row(renamed, pendingTitle, renameInput)]
+    : [{ dataset: { tabId: a.first.id }, querySelector: () => dropdownLabel }];
+  a.document.activeElement = renameInput;
+  const before = clone({ content: a.first.content, revision: a.first.revision, path: a.first.path });
+  a.window.i18n.currentLang = 'en'; a.emit('readmd:language-changed');
+  assert.equal(a.first.title, 'A.md (App copy)'); assert.equal(title.textContent, a.first.title);
+  assert.equal(dropdownLabel.textContent, a.first.title); assert.equal(a.document.title, a.first.title + ' - ReadMD');
+  assert.equal(a.state.sourceName, a.first.title);
+  assert.equal(a.second.title, 'Original custom title'); assert.equal(originalTitle.textContent, a.second.title);
+  assert.equal(renamed.title, 'C.md (App copy)'); assert.equal(pendingTitle.textContent, 'C.md (应用内副本)');
+  assert.equal(a.document.activeElement, renameInput); assert.equal(renameInput.value, 'Unfinished name'); assert.equal(renameInput.selectionStart, 3);
+  assert.deepEqual(clone({ content: a.first.content, revision: a.first.revision, path: a.first.path }), before);
+  assert.equal(a.posts().length, 0); assert.equal(a.fileCalls.length, 0);
+  a.window.i18n.currentLang = 'zh-CN'; a.emit('readmd:language-changed');
+  assert.equal(a.first.title, 'A.md (应用内副本)'); assert.equal(title.textContent, a.first.title);
+});
 
 scenario('two native instances cannot erase another instance pending rename or refresh a conflicted token', async () => {
   const server = backend(), a = await app({ server }), b = await app({ server });

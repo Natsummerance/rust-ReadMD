@@ -471,12 +471,24 @@ impl Drop for Guard {
 /// Existing data directory only. Canonical profile aliases use one stable empty
 /// lock. It is never truncated, unlinked, PID-written or adopted by stale time.
 pub fn acquire(data_dir: &Path, wait: Duration) -> Result<Guard> {
+    acquire_mode(data_dir, wait, true)
+}
+
+/// Read-only verification must not recreate a missing profile lock. A complete
+/// publication already established this lock; its absence is a failed check.
+pub(crate) fn acquire_existing(data_dir: &Path, wait: Duration) -> Result<Guard> {
+    acquire_mode(data_dir, wait, false)
+}
+
+fn acquire_mode(data_dir: &Path, wait: Duration, create: bool) -> Result<Guard> {
     let canonical = data_dir.canonicalize().map_err(Error::io)?;
     let directory = native::Directory::open(&canonical).map_err(lock_io)?;
     let started = Instant::now();
     let wait = wait.min(MAX_LOCK_WAIT);
     loop {
-        match directory.try_lock(OsStr::new(LOCK_FILE_NAME)) {
+        let locked = if create { directory.try_lock(OsStr::new(LOCK_FILE_NAME)) }
+            else { directory.try_lock_existing(OsStr::new(LOCK_FILE_NAME)) };
+        match locked {
             Ok(Some(file)) => {
                 let info = native::info(&file).map_err(Error::io)?;
                 if !info.regular || info.redirected || info.length != 0 || info.links != 1 {

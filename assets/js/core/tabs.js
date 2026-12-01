@@ -43,6 +43,33 @@ window.ReadMDDocumentAccess = (() => {
   return { acquire, releaseTabs, releaseSelection: releasePath };
 })();
 
+// Display provenance only. A retained copy flag never grants native file access.
+window.ReadMDFileCopy = (() => {
+  let node = null;
+  const chinese = () => /^zh/i.test(window.i18n?.currentLang || 'zh');
+  const label = () => window.READMD_MOBILE === true
+    ? (chinese() ? '应用内副本' : 'App copy')
+    : (window.i18n?.t('app.browserCopy') || 'browser copy');
+  const title = (name, copy) => copy === true ? `${name} (${label()})` : name;
+  function notice(tab) {
+    // Markdown may contain this same ID. Only this private reference owns UI.
+    if (!tab || tab.browserCopy !== true || tab.isVirtual || state.mode === 'welcome') { node?.remove(); node = null; return; }
+    const column = $('document-column');
+    if (!column) return;
+    if (!node) {
+      node = document.createElement('div'); node.id = 'document-copy-notice';
+      node.setAttribute('role', 'status');
+      Object.assign(node.style, { flex: '0 0 auto', padding: '6px 12px', fontSize: '12px', lineHeight: '1.5',
+        color: 'var(--fg)', background: 'var(--bg2)', borderBottom: '1px solid var(--border)' });
+    }
+    if (node.parentNode !== column) column.prepend(node);
+    node.textContent = chinese()
+      ? `${label()}：保存只修改此副本，不会写回原文件。`
+      : `${label()}: saving changes only this copy, not the original file.`;
+  }
+  return { title, notice };
+})();
+
 function getActiveTab() {
   return state.tabs.find(t => t.id === state.activeTabId) || null;
 }
@@ -74,6 +101,7 @@ function syncStateFromActiveTab() {
   state.is_code = !!tab.is_code;
   state.code_lang = tab.code_lang || '';
   state.ext = tab.ext || '';
+  window.ReadMDFileCopy.notice(tab);
   if (tab.readerMode) state.pagination.mode = tab.readerMode;
 }
 
@@ -111,6 +139,9 @@ function revealTabInTrack(container, tab) {
 function localizeOpenTabs() {
   const t = (key, params) => window.i18n ? window.i18n.t(key, params) : key;
   const tabs = new Map((state.tabs || []).map(tab => [tab.id, tab]));
+  for (const tab of tabs.values()) if (tab.browserCopy === true) {
+    tab.title = window.ReadMDFileCopy.title(tab.name || t('tabs.untitled'), true);
+  }
   for (const row of document.querySelectorAll('#doc-tabs-bar .tab-item')) {
     const tab = tabs.get(row.dataset.tabId); if (!tab) continue;
     const close = t('tabs.closeTab');
@@ -119,10 +150,21 @@ function localizeOpenTabs() {
     const reason = tab.externalChanged ? t('toast.saveConflict') : tab.isDirty ? t('tabs.dirty') : '';
     const dot = row.querySelector('.tab-dirty'); if (dot) dot.title = reason;
     if (reason) row.setAttribute('aria-description', reason); else row.removeAttribute('aria-description');
-    if (!tab.title && !tab.name && !row.querySelector('.tab-title-input')) {
-      const title = row.querySelector('.tab-title'); if (title) title.textContent = t('tabs.untitled');
+    if ((tab.browserCopy === true || !tab.title && !tab.name) && !row.querySelector('.tab-title-input')) {
+      const title = row.querySelector('.tab-title'); if (title) title.textContent = tab.title || t('tabs.untitled');
     }
   }
+  for (const row of document.querySelectorAll('#doc-tabs-dropdown .doc-tabs-dropdown-item')) {
+    const tab = tabs.get(row.dataset.tabId), label = row.querySelector('span');
+    if (tab?.browserCopy === true && label) label.textContent = tab.title + (tab.isDirty ? ' •' : '');
+  }
+  const active = getActiveTab();
+  if (active?.browserCopy === true && state.mode !== 'welcome') {
+    state.sourceName = active.title;
+    document.title = active.title + ' - ReadMD';
+    if (typeof setFileTitle === 'function') setFileTitle(active.title, !active.isVirtual && hasPy, active.path);
+  }
+  if (typeof syncFileSidebar === 'function') syncFileSidebar();
 }
 
 function syncTopTabOverflow({ reveal = false } = {}) {
@@ -337,6 +379,7 @@ function renderTabsBar() {
       item.setAttribute('role', 'menuitem');
       item.tabIndex = -1;
       item.className = 'doc-tabs-dropdown-item' + (tab.id === state.activeTabId ? ' active' : '');
+      item.dataset.tabId = tab.id;
       item.type = 'button';
       const label = document.createElement('span');
       label.textContent = (tab.title || tab.name) + (tab.isDirty ? ' •' : '');
@@ -1218,6 +1261,7 @@ async function closeAllTabs() {
         }
       }
       tabs.push({ key, path, name, dir: text(item.dir), source: text(item.source, 64), originPath: text(item.originPath), renamePending,
+        ...(item.browserCopy === true ? { browserCopy: true } : {}),
         reviewPath: /^draft:[A-Za-z0-9_.-]{1,180}$/.test(item.reviewPath || '') ? item.reviewPath : '',
         revision: text(item.revision, 256), dirty: item.dirty === true, unsavedCreation: item.unsavedCreation === true,
         readerMode: item.readerMode === 'continuous' ? 'continuous' : 'paged',
@@ -1230,6 +1274,7 @@ async function closeAllTabs() {
     // A newly created file at an old renamed path must never share its drafts.
     const tabs = state.tabs.filter(tab => !excluded.has(tab)).map(tab => ({ key: tab.recoveryKey ||= ((tab.path || tab._renamePending?.old_path ? 'file:' : 'draft:') + tab.id), path: tab.path || tab._renamePending?.old_path || '',
       name: tab.name || tab.title, dir: tab.dir, source: tab.source, originPath: tab.originPath, revision: tab.revision,
+      ...(tab.browserCopy === true ? { browserCopy: true } : {}),
       reviewPath: tab.reviewPath || '',
       dirty: !!tab.isDirty, unsavedCreation: !!tab.unsavedCreation, readerMode: tab.readerMode,
       readerPage: tab.readerPage, scrollPos: tab.scrollPos, renamePending: tab._renamePending || null }));
@@ -1405,7 +1450,9 @@ async function closeAllTabs() {
     const content = (!file || dirty) ? (draft?.content ?? receipt?.review?.content ?? '') : file.content;
     return { id: 'tab_' + crypto.randomUUID(), mode: file ? 'file' : 'virtual', source: file ? 'file' : (descriptor.source || 'recovery'),
       path: file?.path || null, dir: file?.dir || draft?.entry.context?.dir || descriptor.dir,
-      name: file?.name || descriptor.name || 'document.md', title: file?.name || descriptor.name || 'document.md',
+      name: file?.name || descriptor.name || 'document.md',
+      title: window.ReadMDFileCopy.title(file?.name || descriptor.name || 'document.md', descriptor.browserCopy),
+      browserCopy: descriptor.browserCopy === true,
       content, fixed: content, original: file?.original ?? file?.content ?? (dirty || descriptor.unsavedCreation ? '' : content),
       revision: dirty ? descriptor.revision : (file?.revision || ''), mtime: file?.mtime || 0,
       size: file?.size || 0, encoding: file?.encoding || 'utf-8', fixes: file?.fix_details ?? file?.fixes ?? [], stats: file?.stats || {},
@@ -1427,7 +1474,7 @@ async function closeAllTabs() {
     const original = JSON.parse(JSON.stringify(raw));
     protectedDescriptors.set(descriptor.key, original);
     return { ...descriptor, id, path: descriptor.path || null, recoveryKey: descriptor.key,
-      mode: 'unavailable', source: descriptor.source || 'recovery', title: descriptor.name,
+      mode: 'unavailable', source: descriptor.source || 'recovery', title: window.ReadMDFileCopy.title(descriptor.name, descriptor.browserCopy),
       content: null, original: null, fixed: null, isDirty: true, isVirtual: !descriptor.path,
       _restoreUnavailable: { recovery: true }, _restoreDescriptor: original };
   }
@@ -1498,7 +1545,7 @@ async function closeAllTabs() {
           const raw = stored.tabs[index];
           return ['key', 'path', 'name', 'dir', 'source', 'originPath', 'revision', 'reviewPath'].every(key => raw[key] === undefined ||
             typeof raw[key] === 'string' && raw[key].length <= (key === 'name' ? 512 : key === 'source' ? 64 : key === 'revision' ? 256 : 32768)) &&
-            ['dirty', 'unsavedCreation'].every(key => raw[key] === undefined || typeof raw[key] === 'boolean') &&
+            ['dirty', 'unsavedCreation', 'browserCopy'].every(key => raw[key] === undefined || typeof raw[key] === 'boolean') &&
             (!raw.renamePending || JSON.stringify(canonical(tab.renamePending)) === JSON.stringify(canonical(raw.renamePending)));
         }));
       if (!untouched()) {
@@ -1586,7 +1633,7 @@ async function closeAllTabs() {
               // Dirty recovery uses protected descriptors, never this clean view.
               if (!descriptor.path || descriptor.dirty || descriptor.unsavedCreation) return null;
               return { ...descriptor, id: 'tab_' + crypto.randomUUID(), recoveryKey: descriptor.key,
-                mode: 'unavailable', source: 'file', title: descriptor.name, content: null, original: null, fixed: null,
+                mode: 'unavailable', source: 'file', title: window.ReadMDFileCopy.title(descriptor.name, descriptor.browserCopy), content: null, original: null, fixed: null,
                 isDirty: false, isVirtual: false, _restoreUnavailable: { status: unavailableStatus } };
             }
             return recoveredTab(descriptor, file, draft, receipt, pending);
@@ -1649,6 +1696,6 @@ async function closeAllTabs() {
       // ACK may have been lost before another window adopted this intent.
       unconfirmed?.session?.tabs.some(tab => tab.renamePending?.operation_id === id))) };
   window.addEventListener('pagehide', () => { captureReaderState(getActiveTab()); persist(); write(); });
-  window.addEventListener('readmd:language-changed', () => { if (getActiveTab()?._restoreUnavailable) void renderActiveTab(); });
+  window.addEventListener('readmd:language-changed', () => { localizeOpenTabs(); window.ReadMDFileCopy.notice(getActiveTab()); if (getActiveTab()?._restoreUnavailable) void renderActiveTab(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { captureReaderState(getActiveTab()); persist(); write(); } });
 })();

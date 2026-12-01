@@ -171,7 +171,13 @@ impl Directory {
         }
     }
     pub(super) fn try_lock(&self, name: &OsStr) -> io::Result<Option<fs::File>> {
-        let file = at(self.file(), name, libc::O_RDWR | libc::O_CREAT).map_err(|error| {
+        self.try_lock_mode(name, true)
+    }
+    pub(super) fn try_lock_existing(&self, name: &OsStr) -> io::Result<Option<fs::File>> {
+        self.try_lock_mode(name, false)
+    }
+    fn try_lock_mode(&self, name: &OsStr, create: bool) -> io::Result<Option<fs::File>> {
+        let file = at(self.file(), name, libc::O_RDWR | if create { libc::O_CREAT } else { 0 }).map_err(|error| {
             // Unix rejects a directory before a file handle is returned. It is
             // an invalid existing lock object, not a storage failure to repair.
             if error.raw_os_error() == Some(libc::EISDIR) { unsafe_path() } else { error }

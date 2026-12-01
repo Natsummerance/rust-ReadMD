@@ -29,6 +29,9 @@ impl Directory {
     pub(super) fn try_lock(&self, _: &OsStr) -> io::Result<Option<fs::File>> {
         Err(unsupported())
     }
+    pub(super) fn try_lock_existing(&self, _: &OsStr) -> io::Result<Option<fs::File>> {
+        Err(unsupported())
+    }
     pub(super) fn lock_still_named(&self, _: &OsStr, _: &FileIdentity) -> io::Result<bool> {
         Err(unsupported())
     }

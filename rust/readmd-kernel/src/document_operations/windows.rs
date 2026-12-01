@@ -200,6 +200,12 @@ impl Directory {
         }
     }
     pub(super) fn try_lock(&self, name: &OsStr) -> io::Result<Option<fs::File>> {
+        self.try_lock_mode(name, true)
+    }
+    pub(super) fn try_lock_existing(&self, name: &OsStr) -> io::Result<Option<fs::File>> {
+        self.try_lock_mode(name, false)
+    }
+    fn try_lock_mode(&self, name: &OsStr, create: bool) -> io::Result<Option<fs::File>> {
         match fs::symlink_metadata(self.path.join(name)) {
             Ok(metadata) => {
                 use std::os::windows::fs::MetadataExt;
@@ -216,7 +222,7 @@ impl Directory {
         match fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(create)
             .truncate(false)
             .share_mode(0)
             .custom_flags(OPEN_REPARSE | BACKUP)

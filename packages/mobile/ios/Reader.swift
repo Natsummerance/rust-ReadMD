@@ -143,6 +143,19 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
                 switch request["action"] as? String {
                 case "retain": replyHandler(try documents.retain(path), nil)
                 case "release": documents.release(path); replyHandler(nil, nil)
+                case "refresh_after_save":
+                    guard request.count == 4, let documentID = request["document_id"] as? String,
+                          let operationID = request["operation_id"] as? String else {
+                        replyHandler(["refreshed": false, "reselect_required": true], nil)
+                        return
+                    }
+                    let refreshed = documents.refreshBookmarkAfterSave(path: path, documentID: documentID, operationID: operationID) { document, operation, target in
+                        document.withCString { id in operation.withCString { op in target.withCString { file in
+                            readmd_kernel_verify_provider_save(id, op, file) == 1
+                        } } }
+                    }
+                    // Bookmark maintenance cannot rewrite an already completed save receipt.
+                    replyHandler(["refreshed": refreshed, "reselect_required": !refreshed], nil)
                 default: replyHandler(nil, CocoaError(.fileReadNoPermission).localizedDescription)
                 }
             } catch { replyHandler(nil, error.localizedDescription) }

@@ -10,6 +10,14 @@ window.ReadMDReview = (() => {
   const activeView = () => window.cmView || null;
   const callId = () => 'review-' + (window.crypto?.randomUUID?.() || (Date.now().toString(36) + '-' + (++serial).toString(36)));
   const t = key => window.i18n?.t(key) || key;
+  const providerPending = rec => Boolean(rec?.providerSave && rec.providerSave.phase !== 'complete');
+  const providerMarker = value => value && typeof value.operation_id === 'string' && /^[a-zA-Z0-9_:-]{1,128}$/.test(value.operation_id) &&
+    ['prepared', 'publication_unknown', 'requesting', 'complete'].includes(value.phase);
+  function providerMessage() {
+    return /^zh/i.test(window.i18n?.currentLang || 'zh')
+      ? '原件保存待核验；草稿和审阅已保留。点按核验，也可另存副本。'
+      : 'Original save needs verification. Draft and review retained. Tap to check, or export a copy.';
+  }
   function failure(code, message) { const error = new Error(message || code); error.code = code; return error; }
   function message(error) {
     const code = error?.code || '';
@@ -165,16 +173,17 @@ window.ReadMDReview = (() => {
     if (view && view === activeView() && activeTab() === rec.tab && effects.has(CM)) view.dispatch({ effects: effects.get(CM).of(null) });
     if (activeTab() === rec.tab && typeof state !== 'undefined' && state.editing) {
       let status = document.getElementById('review-persistence-status');
-      if (rec.error && !status) {
+      if ((rec.error || providerPending(rec)) && !status) {
         status = document.createElement('button'); status.id = 'review-persistence-status'; status.type = 'button';
         status.className = 'review-persistence-status'; status.setAttribute('role', 'status');
         status.addEventListener('click', () => { void retry(activeTab()); });
         document.getElementById('edit-wrap')?.appendChild(status);
       }
       if (status) {
-        status.hidden = !rec.error;
-        status.textContent = rec.error ? message(rec.error) : '';
+        status.hidden = !rec.error && !providerPending(rec);
+        status.textContent = providerPending(rec) ? providerMessage() : rec.error ? message(rec.error) : '';
         status.title = t('reader.refresh'); status.setAttribute('aria-label', status.textContent + ' · ' + t('reader.refresh'));
+        status.disabled = Boolean(rec.providerChecking || rec.saving);
       }
     }
     if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent('readmd:review-state', { detail: { tabId: rec.tab.id, snapshot: rec.snapshot, busy: Boolean(rec.processing || rec.saving), error: rec.error?.code || null } }));
@@ -203,8 +212,18 @@ window.ReadMDReview = (() => {
   function acknowledge(rec, snapshot) {
     rec.snapshot = snapshot; rec.path = snapshot.path || rec.path;
     rec.tab.reviewSession = { document_id: snapshot.document_id, generation: snapshot.generation, review_revision: snapshot.review_revision };
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      if (rec.providerSave && rec.providerSave.operation_id !== snapshot.provider_save.operation_id) {
+        rec.error = failure('review_conflict');
+      } else rec.providerSave = { ...snapshot.provider_save, document_id: snapshot.document_id };
+    }
   }
   function receive(rec, snapshot, before, op = {}) {
+    // A provider's uncertain publication is not an ordinary remote edit. Keep
+    // the live draft, every queued transaction and the durable review intact.
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      acknowledge(rec, snapshot); rec.tab.isDirty = true; refresh(rec); return;
+    }
     const next = remoteEdits(before, snapshot, op), oldLocal = rec.local;
     let projected = next;
     const rebased = [];
@@ -247,6 +266,17 @@ window.ReadMDReview = (() => {
   }
   async function hydrate(rec, snapshot, initial) {
     const tab = rec.tab, stored = rec.recoveryDraft?.content, mark = rec.recoveryDraft?.review;
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      if (typeof stored === 'string' && rec.local === initial && !rec.queue.length && rec.local !== lf(stored)) {
+        const before = rec.local; rec.local = rec.base = lf(stored);
+        writeVisible(rec, before, diff(before, rec.local), rec.local);
+      }
+      acknowledge(rec, snapshot);
+      if (!rec.queue.length && rec.local !== snapshot.content) rec.queue.push({ kind: 'edit', before: snapshot.content,
+        after: rec.local, edits: diff(snapshot.content, rec.local), origin: 'editor', call_id: callId() });
+      rec.recoveryResolved = true; tab._reviewRestorePending = false; tab.isDirty = true;
+      refresh(rec); return snapshot;
+    }
     if (!rec.recoveryResolved && typeof stored === 'string' && lf(stored) !== snapshot.content) {
       const draft = lf(stored);
       tab._reviewRestorePending = true;
@@ -294,10 +324,10 @@ window.ReadMDReview = (() => {
   // pending metadata are the fences for reads and queued writes here.
   const renameReserved = rec => Boolean(rec.renaming || rec.tab._renamePending);
   function pump(rec) {
-    if (rec.processing || rec.saving || rec.adopting || renameReserved(rec) || rec.error || rec.unsupported) return rec.processing;
+    if (rec.processing || rec.saving || providerPending(rec) || rec.adopting || renameReserved(rec) || rec.error || rec.unsupported) return rec.processing;
     rec.processing = (async () => {
       if (!await open(rec)) return;
-      while (rec.queue.length && !rec.saving && !rec.adopting && !renameReserved(rec) && !rec.error) {
+      while (rec.queue.length && !rec.saving && !providerPending(rec) && !rec.adopting && !renameReserved(rec) && !rec.error) {
         const op = rec.queue.shift();
         const before = rec.snapshot.content;
         let cancelListener;
@@ -365,12 +395,12 @@ window.ReadMDReview = (() => {
       if (renameReserved(rec)) return false;
       enqueueEdit(rec, rec.local, current, diff(rec.local, current), 'editor');
     }
-    if (!await open(rec) || rec.error || rec.saving) return false;
+    if (!await open(rec) || rec.error || rec.saving || providerPending(rec)) return false;
     while (rec.queue.length || rec.processing) {
       if (renameReserved(rec)) return false;
       if (rec.adoption) { if (!await rec.adoption) return false; continue; }
       await (pump(rec) || rec.processing);
-      if (rec.error || rec.saving) return false;
+      if (rec.error || rec.saving || providerPending(rec)) return false;
     }
     return rec.snapshot.content === rec.local;
   }
@@ -601,6 +631,7 @@ window.ReadMDReview = (() => {
   }
   function history(redo = false) {
     const tab = activeTab(), rec = tab && records.get(tab);
+    if (providerPending(rec)) { if (typeof showToast === 'function') showToast(providerMessage(), 6000); return true; }
     if (tab?._renamePending || tab?._renameInFlight) { notifyError(failure('review_busy')); return true; }
     if (!rec || rec.unsupported) return false;
     if (!rec.queue.length && !rec.processing && rec.snapshot && rec.snapshot[redo ? 'can_redo' : 'can_undo'] === false) return true;
@@ -619,14 +650,14 @@ window.ReadMDReview = (() => {
     return false;
   }
   function resumeAdoption(rec) {
-    if (renameReserved(rec) || rec.adoption || rec.error || !rec.deferredAdoption) return;
+    if (renameReserved(rec) || providerPending(rec) || rec.adoption || rec.error || !rec.deferredAdoption) return;
     const documentId = rec.deferredAdoption; rec.deferredAdoption = null;
     void adopt(null, rec.tab, documentId);
   }
   function adopt(snapshot, tab = activeTab(), documentId = snapshot?.document_id) {
     const rec = tab && records.get(tab);
     if (!rec?.snapshot || !documentId || documentId !== rec.snapshot.document_id) return Promise.resolve(false);
-    if (renameReserved(rec)) return Promise.resolve(deferAdoption(rec, documentId));
+    if (renameReserved(rec) || providerPending(rec)) return Promise.resolve(deferAdoption(rec, documentId));
     const renameEpoch = rec.renameEpoch;
     const previous = rec.adoption || Promise.resolve(true);
     const work = previous.catch(() => false).then(async () => {
@@ -700,6 +731,50 @@ window.ReadMDReview = (() => {
     if (!rec?.snapshot || rec.unsupported) return null;
     rec.saving = true; refresh(rec);
     return cas(rec);
+  }
+  function beginProviderSave(tab, operationId, expected) {
+    const rec = tab && records.get(tab);
+    if (!rec?.snapshot || !rec.saving || providerPending(rec) || !providerMarker({ operation_id: operationId, phase: 'requesting' }) ||
+        expected?.document_id !== rec.snapshot.document_id || expected.generation !== rec.snapshot.generation || expected.review_revision !== rec.snapshot.review_revision) return null;
+    rec.providerSave = { operation_id: operationId, document_id: rec.snapshot.document_id,
+      phase: 'requesting', retained: true, can_retry_write: false };
+    refresh(rec); return { ...rec.providerSave };
+  }
+  function retainProviderSave(tab, operationId, marker) {
+    const rec = tab && records.get(tab);
+    if (!rec?.providerSave || rec.providerSave.operation_id !== operationId) return false;
+    if (marker && (!providerMarker(marker) || marker.operation_id !== operationId)) return false;
+    rec.providerSave = { ...rec.providerSave, ...(marker || {}), document_id: rec.providerSave.document_id,
+      operation_id: operationId, phase: marker?.phase === 'prepared' ? 'prepared' : 'publication_unknown',
+      retained: true, can_retry_write: false, verified: false };
+    rec.tab.isDirty = true; refresh(rec); return true;
+  }
+  function finishProviderSave(tab, operationId) {
+    const rec = tab && records.get(tab);
+    if (!rec?.providerSave || rec.providerSave.operation_id !== operationId) return false;
+    rec.providerSave = null; resumeAdoption(rec); pump(rec); refresh(rec); return true;
+  }
+  function providerAborted(tab, operationId, snapshot) {
+    const rec = tab && records.get(tab), before = rec?.snapshot;
+    if (!before || !rec.providerSave || rec.providerSave.operation_id !== operationId ||
+        rec.providerSave.document_id !== snapshot?.document_id || before.document_id !== snapshot.document_id ||
+        typeof snapshot.content !== 'string' || lf(snapshot.content) !== snapshot.content || !Array.isArray(snapshot.changes) ||
+        !Number.isSafeInteger(snapshot.generation) || !Number.isSafeInteger(snapshot.review_revision) ||
+        !Number.isSafeInteger(snapshot.last_event_id) || snapshot.last_event_id < (before.last_event_id || 0) ||
+        snapshot.status !== 'ready' || snapshot.recovery != null || snapshot.save_intent != null || snapshot.provider_save != null ||
+        ['generation', 'review_revision', 'revision', 'disk_revision', 'content', 'encoding', 'line_ending', 'saved_revision', 'can_undo', 'can_redo']
+          .some(key => snapshot[key] !== before[key]) || JSON.stringify(snapshot.changes) !== JSON.stringify(before.changes)) return false;
+    // Abort changes journal metadata only. Keep the local draft/queue and all
+    // tab file fields untouched; finishing the reservation resumes that queue.
+    acknowledge(rec, snapshot); rec.opening = Promise.resolve(snapshot);
+    return finishProviderSave(tab, operationId);
+  }
+  function providerSave(tab = activeTab()) {
+    const rec = tab && records.get(tab);
+    return providerPending(rec) ? { ...rec.providerSave } : null;
+  }
+  function providerChecking(tab, checking) {
+    const rec = tab && records.get(tab); if (rec) { rec.providerChecking = checking; refresh(rec); }
   }
   function saveStageEdits(before, stages, finalContent) {
     // Compose a piece table, retaining original source spans. Inserted text is
@@ -785,7 +860,7 @@ window.ReadMDReview = (() => {
   function refactorState(tab) {
     if (!tab) return null;
     const rec = records.get(tab);
-    if (rec && (rec.unsupported || rec.error || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
+    if (rec && (rec.unsupported || rec.error || providerPending(rec) || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
     return Object.freeze({ path: tab.path || '', revision: tab.revision || '', content: source(tab),
       editGeneration: tab.editGeneration || 0, recorded: Boolean(rec),
       document_id: rec?.snapshot?.document_id || null, generation: rec?.snapshot?.generation ?? null,
@@ -811,7 +886,7 @@ window.ReadMDReview = (() => {
             (typeof state !== 'undefined' && Array.isArray(state.tabs) && !state.tabs.includes(tab))) return null;
         seen.add(tab);
         const rec = records.get(tab), current = source(tab), head = rec?.snapshot;
-        if (rec && (rec.unsupported || rec.error || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
+        if (rec && (rec.unsupported || rec.error || providerPending(rec) || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
         if (new TextEncoder().encode(snapshot.content).byteLength > MAX_BYTES) return null;
         const already = Boolean(head && head.document_id === snapshot.document_id && head.generation === snapshot.generation &&
           head.review_revision === snapshot.review_revision && head.content === snapshot.content && current === snapshot.content &&
@@ -866,6 +941,7 @@ window.ReadMDReview = (() => {
   function endRename(tab) { const rec = tab && records.get(tab); if (rec) { rec.renaming = false; resumeAdoption(rec); pump(rec); refresh(rec); } }
   function retry(tab = activeTab()) {
     const rec = tab && records.get(tab); if (!rec) return Promise.resolve(true);
+    if (providerPending(rec)) return window.ReadMDProviderSave?.resume(tab, { reconcile: true }) || Promise.resolve(false);
     rec.error = null;
     if (!rec.snapshot) rec.opening = null;
     resumeAdoption(rec);
@@ -950,11 +1026,12 @@ window.ReadMDReview = (() => {
     const footer = document.getElementById('statusbar'); if (!footer) return;
     let marker = document.getElementById('status-review');
     const changes = rec?.snapshot?.changes || [], pending = changes.filter(change => change.decision === 'pending').length;
-    const conflict = Boolean(rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
+    const conflict = Boolean(providerPending(rec) || rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
     if (!marker && (pending || conflict)) {
       marker = document.createElement('button'); marker.id = 'status-review'; marker.type = 'button'; marker.className = 'status-review';
       marker.addEventListener('click', async () => {
         const tab = activeTab(); if (!tab) return;
+        if (providerPending(records.get(tab))) { await retry(tab); return; }
         if (typeof state !== 'undefined' && !state.editing && typeof toggleEdit === 'function') await toggleEdit();
         if (activeTab() === tab) navigate(1, tab);
       });
@@ -962,7 +1039,7 @@ window.ReadMDReview = (() => {
     }
     if (marker) {
       marker.hidden = !(pending || conflict);
-      marker.textContent = conflict ? t('review.conflict') : t('review.pending') + ' · ' + pending;
+      marker.textContent = providerPending(rec) ? providerMessage() : conflict ? t('review.conflict') : t('review.pending') + ' · ' + pending;
       marker.title = marker.textContent; marker.setAttribute('aria-label', marker.textContent);
       marker.dataset.reviewDocumentId = rec?.snapshot?.document_id || '';
     }
@@ -997,9 +1074,18 @@ window.ReadMDReview = (() => {
       { key: 'Alt-ArrowUp', run: () => { navigate(-1, tab); return true; } },
     ]))];
   }
-  document.addEventListener?.('readmd:document-loaded', () => statusContext(records.get(activeTab())));
-  window.addEventListener?.('readmd:language-changed', () => statusContext(records.get(activeTab())));
+  function refreshActiveReview() {
+    const rec = records.get(activeTab());
+    if (rec) refresh(rec);
+    else {
+      statusContext(null);
+      const status = document.getElementById('review-persistence-status'); if (status) status.hidden = true;
+    }
+  }
+  document.addEventListener?.('readmd:document-loaded', refreshActiveReview);
+  window.addEventListener?.('readmd:language-changed', refreshActiveReview);
   return { lf, documentEdits, ensure, restore, mount, detach, extension, onEditorUpdate, flush, flushAll, capture, captureManualRange, applyManualRange, propose, codeTarget, codeOutput, codeBatchTarget, codeBatchRun, codeBatchOutput, resolve, discard, history, runAi, cancelAi,
-    prepareSave, saved, finishSave, beginRename, renamed, refactorState, validateRefactorGroup, applyRefactorGroup, endRename, retry, navigate, adopt, snapshot: tab => records.get(tab || activeTab())?.snapshot || null,
-    busy: tab => { const rec = records.get(tab || activeTab()); return Boolean(rec && (rec.processing || rec.saving || rec.queue.length)); } };
+    prepareSave, saved, finishSave, beginProviderSave, retainProviderSave, finishProviderSave, providerAborted, providerSave, providerChecking, providerMessage,
+    beginRename, renamed, refactorState, validateRefactorGroup, applyRefactorGroup, endRename, retry, navigate, adopt, snapshot: tab => records.get(tab || activeTab())?.snapshot || null,
+    busy: tab => { const rec = records.get(tab || activeTab()); return Boolean(rec && (rec.processing || rec.saving || providerPending(rec) || rec.providerChecking || rec.queue.length)); } };
 })();

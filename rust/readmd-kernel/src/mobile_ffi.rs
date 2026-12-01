@@ -5,7 +5,11 @@ use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use serde_json::json;
-static SERVER: Mutex<Option<crate::server::EmbeddedServer>> = Mutex::new(None);
+struct MobileRuntime {
+    app: Arc<crate::App>,
+    _server: crate::server::EmbeddedServer,
+}
+static SERVER: Mutex<Option<MobileRuntime>> = Mutex::new(None);
 
 /// # Safety
 /// Both arguments must point to valid NUL-terminated UTF-8 strings for this
@@ -41,10 +45,10 @@ unsafe fn start(data: *const c_char, assets: *const c_char, private: bool) -> *m
         use base64::Engine as _;
         let password = private.then(|| uuid::Uuid::new_v4().simple().to_string());
         let auth = password.as_ref().map(|p| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("readmd:{p}"))));
-        let running = crate::server::start_embedded_with_auth(app, auth).map_err(|_| "kernel_start_failed")?;
+        let running = crate::server::start_embedded_with_auth(app.clone(), auth).map_err(|_| "kernel_start_failed")?;
         let mut value = json!({"ok":true,"url":format!("http://127.0.0.1:{}/",running.port)});
         if let Some(password) = password { value["password"] = password.into(); }
-        *server = Some(running); Ok(value)
+        *server = Some(MobileRuntime { app, _server: running }); Ok(value)
     });
     let value = match result { Ok(Ok(v)) => v, Ok(Err(code)) => json!({"ok":false,"error_code":code}), Err(_) => json!({"ok":false,"error_code":"kernel_panicked"}) };
     CString::new(value.to_string()).unwrap().into_raw()
@@ -52,6 +56,31 @@ unsafe fn start(data: *const c_char, assets: *const c_char, private: bool) -> *m
 #[no_mangle]
 pub extern "C" fn readmd_kernel_stop() {
     if let Ok(mut guard) = SERVER.lock() { guard.take(); }
+}
+
+/// Returns 1 only for the current kernel's completed provider operation whose
+/// exact path, current file identity and raw revision still match its private
+/// receipt. All failures return 0 without exposing journal data or granting
+/// access. The host keeps its existing native security scope alive for the call.
+/// # Safety
+/// Arguments must point to valid NUL-terminated UTF-8 strings for this call.
+#[no_mangle]
+pub unsafe extern "C" fn readmd_kernel_verify_provider_save(
+    document_id: *const c_char, operation_id: *const c_char, path: *const c_char,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        if document_id.is_null() || operation_id.is_null() || path.is_null() { return 0; }
+        let (Ok(document_id), Ok(operation_id), Ok(path)) = (
+            unsafe { CStr::from_ptr(document_id) }.to_str(),
+            unsafe { CStr::from_ptr(operation_id) }.to_str(),
+            unsafe { CStr::from_ptr(path) }.to_str(),
+        ) else { return 0; };
+        // Pin the current app across coordination. stop/start cannot replace
+        // its journal while native code is deciding whether to renew a bookmark.
+        let Ok(server) = SERVER.lock() else { return 0; };
+        let Some(runtime) = server.as_ref() else { return 0; };
+        i32::from(crate::server::verify_provider_save_for_native(&runtime.app, document_id, operation_id, Path::new(path)))
+    }).unwrap_or(0)
 }
 /// # Safety
 /// pointer is null, or an unfreed value returned by readmd_kernel_start.
@@ -62,7 +91,9 @@ pub unsafe extern "C" fn readmd_kernel_free(pointer: *mut c_char) {
 
 #[cfg(test)] mod tests {
     use super::*;
+    static LIFECYCLE_TEST: Mutex<()> = Mutex::new(());
     #[test] fn embedded_rust_round_trip_and_lifecycle() {
+        let _test = LIFECYCLE_TEST.lock().unwrap();
         let root = tempfile::tempdir().unwrap();
         let assets = root.path().join("assets"); std::fs::create_dir(&assets).unwrap();
         std::fs::write(assets.join("index.html"), "<html><head></head><body>ReadMD</body></html>").unwrap();
@@ -82,5 +113,73 @@ pub unsafe extern "C" fn readmd_kernel_free(pointer: *mut c_char) {
         let invalid=unsafe {readmd_kernel_start(std::ptr::null(),assets.as_ptr())};
         assert!(unsafe {CStr::from_ptr(invalid)}.to_str().unwrap().contains("invalid_directory"));
         unsafe {readmd_kernel_free(invalid)};
+    }
+
+    #[test]
+    fn native_provider_verification_is_bound_to_the_current_embedded_app() {
+        let _test = LIFECYCLE_TEST.lock().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let assets = root.path().join("assets"); std::fs::create_dir(&assets).unwrap();
+        std::fs::write(assets.join("index.html"), "<html><head></head><body>ReadMD</body></html>").unwrap();
+        let assets = CString::new(assets.to_str().unwrap()).unwrap();
+        let data = CString::new(root.path().join("first-app").to_str().unwrap()).unwrap();
+        let started = unsafe { readmd_kernel_start_private(data.as_ptr(), assets.as_ptr()) };
+        let session: serde_json::Value = serde_json::from_str(unsafe { CStr::from_ptr(started) }.to_str().unwrap()).unwrap();
+        unsafe { readmd_kernel_free(started) };
+        assert_eq!(session["ok"], true);
+        let app = SERVER.lock().unwrap().as_ref().unwrap().app.clone();
+        let file = root.path().join("native-original.md");
+        let source = b"old\n"; let target = b"new\n";
+        std::fs::write(&file, source).unwrap();
+        let file = std::fs::canonicalize(file).unwrap();
+        let locator = file.to_str().unwrap();
+        let before = match crate::document_operations::observe(&file, 1024).unwrap() {
+            crate::document_operations::Observation::Regular(file) => file,
+            _ => panic!("regular fixture"),
+        };
+        let head = app.review.handle(&json!({"action":"open","path":locator,"content":"new\n","disk_content":"old\n",
+            "disk_revision":before.fingerprint().revision,"encoding":"utf-8","line_ending":"lf"})).unwrap();
+        use sha2::Digest;
+        let target_revision = format!("{:x}", sha2::Sha256::digest(target));
+        let operation = "provider-native-ffi";
+        let request = json!({"action":"prepare_save","document_id":head["document_id"],"generation":head["generation"],
+            "review_revision":head["review_revision"],"call_id":"native-ffi","operation_id":operation,
+            "target_path":locator,"disk_revision":before.fingerprint().revision,"target_disk_revision":before.fingerprint().revision,
+            "expected_disk_revision":target_revision,"content":"new\n","saved_content":"new\n","encoding":"utf-8","line_ending":"lf",
+            "edit_steps":[],"restore_projections":[],"history_projections":[],"resource_receipts":[]});
+        let gate = crate::document_operations::acquire(&app.paths.data_dir, std::time::Duration::from_secs(3)).unwrap();
+        app.review.prepare_provider_save(&request, crate::review::ProviderSavePlan {
+            provider_kind:"ios_file_provider".into(), provider_locator:locator.into(),
+            source_identity:before.fingerprint().identity.as_str().into(), source_bytes:source.to_vec(), target_bytes:target.to_vec(),
+        }).unwrap();
+        let id = head["document_id"].as_str().unwrap();
+        let permit = app.review.begin_provider_publication(id, operation, locator,
+            before.fingerprint().identity.as_str(), &before.fingerprint().revision).unwrap();
+        let stage = root.path().join("native-owned-stage");
+        std::fs::write(&stage, target).unwrap(); std::fs::rename(stage, &file).unwrap();
+        let after = match crate::document_operations::observe(&file, 1024).unwrap() {
+            crate::document_operations::Observation::Regular(file) => file,
+            _ => panic!("regular published fixture"),
+        };
+        let receipt = permit.verify_after_coordinator(locator, after.fingerprint().identity.as_str(), after.bytes()).unwrap();
+        app.review.finish_provider_save(receipt).unwrap();
+        crate::server::remember_authorized_save_verified(&file, after.fingerprint().identity.clone(), target_revision);
+        drop(gate);
+        let id = CString::new(id).unwrap(); let operation = CString::new(operation).unwrap();
+        let path = CString::new(locator).unwrap();
+        assert_eq!(unsafe { readmd_kernel_verify_provider_save(id.as_ptr(), operation.as_ptr(), path.as_ptr()) }, 1);
+        assert_eq!(unsafe { readmd_kernel_verify_provider_save(std::ptr::null(), operation.as_ptr(), path.as_ptr()) }, 0);
+        let invalid_utf8 = [0xff_u8, 0];
+        assert_eq!(unsafe { readmd_kernel_verify_provider_save(invalid_utf8.as_ptr().cast(), operation.as_ptr(), path.as_ptr()) }, 0);
+        readmd_kernel_stop();
+        assert_eq!(unsafe { readmd_kernel_verify_provider_save(id.as_ptr(), operation.as_ptr(), path.as_ptr()) }, 0);
+        let second = CString::new(root.path().join("second-app").to_str().unwrap()).unwrap();
+        let started = unsafe { readmd_kernel_start_private(second.as_ptr(), assets.as_ptr()) };
+        let session: serde_json::Value = serde_json::from_str(unsafe { CStr::from_ptr(started) }.to_str().unwrap()).unwrap();
+        unsafe { readmd_kernel_free(started) }; assert_eq!(session["ok"], true);
+        assert_eq!(unsafe { readmd_kernel_verify_provider_save(id.as_ptr(), operation.as_ptr(), path.as_ptr()) }, 0);
+        assert!(!Path::new(second.to_str().unwrap()).join("review.sqlite3").exists());
+        assert_eq!(std::fs::read(&file).unwrap(), target);
+        readmd_kernel_stop();
     }
 }

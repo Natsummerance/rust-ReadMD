@@ -87,6 +87,35 @@
     snapshot.context.review = review;
     return Boolean(await record(snapshot, 'checkpoint', 'review_recovery_conflict'));
   }
+  async function preserveNativeCopy(snapshot, review) {
+    const tab = snapshot?.tab;
+    if (!tab || typeof snapshot.content !== 'string' || typeof snapshot.recoveryKey !== 'string' || !snapshot.recoveryKey) return false;
+    let mark;
+    if (review != null) {
+      if (typeof review.document_id !== 'string' || !review.document_id || !Number.isSafeInteger(review.generation) ||
+          review.generation < 0 || !Number.isSafeInteger(review.review_revision) || review.review_revision < 0 ||
+          typeof review.revision !== 'string' || !review.revision) return false;
+      mark = { document_id: review.document_id, generation: review.generation, review_revision: review.review_revision, revision: review.revision };
+    }
+    // Keep the exact export body as its own checkpoint. It must not replace
+    // an autosaved draft that can already contain input made after the click.
+    const frozen = { tab, key: snapshot.recoveryKey, path: snapshot.path || '', name: snapshot.name || 'document.md',
+      content: snapshot.content, context: { dir: snapshot.dir || '', assets: snapshot.assets || [], review: mark } };
+    if (!await record(frozen, 'checkpoint', 'native_export_copy')) return false;
+    const bound = () => state.tabs.includes(tab) && keyFor(tab) === frozen.key && (tab.path || '') === frozen.path &&
+      !tab._restoreUnavailable && !tab._reviewRestorePending;
+    if (bound()) {
+      // This is private recovery I/O, not a flush of the original's review
+      // queue. Keep the latest visible body independently of its old inode.
+      const latest = capture(tab);
+      if (!await record(latest, 'draft', 'native_export_copy')) return false;
+      if (bound()) {
+        tab._recoveryContent = latest.content; tab._recoveryReview = latest.context.review;
+        if (capture(tab).content !== latest.content) schedule();
+      }
+    }
+    return true;
+  }
   async function saved(snapshot, tab) {
     // The queued clear follows earlier autosaves. A newer draft is then queued again.
     try { await enqueue({ op: 'clear_draft', key: snapshot.recoveryKey || keyFor(tab), content: snapshot.content, before: snapshot.started }); }
@@ -352,7 +381,7 @@
       return true;
     }catch(error){feedback('storage.recoveryFailed',{error:error.message},true);return false;}
   }
-  window.ReadMDRecovery = { init, schedule, flush, checkpoint, preserveReviewDraft, saved, discard, open, createCopy, prepareClose, prepareInstall, sessionDrafts,
+  window.ReadMDRecovery = { init, schedule, flush, checkpoint, preserveReviewDraft, preserveNativeCopy, saved, discard, open, createCopy, prepareClose, prepareInstall, sessionDrafts,
     mathDrafts, saveMathDraft, removeMathDraft, mathKept:()=>feedback('storage.draftKept') };
   window.addEventListener('readmd:language-changed', () => {
     if (lastFeedback) feedback(lastFeedback.key, lastFeedback.params, lastFeedback.failed);

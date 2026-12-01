@@ -23,7 +23,12 @@ mod refactor;
 mod resource_history;
 #[path = "review_withdrawal.rs"]
 mod withdrawal;
+#[path = "review_provider_save.rs"]
+mod provider_save;
 pub(crate) use resource_history::ResourceState;
+pub(crate) use provider_save::{ProviderSaveObservation, ProviderSavePlan, PublicationPermit};
+#[allow(unused_imports)] // Named opaque types are part of the trusted adapter boundary.
+pub(crate) use provider_save::{ProviderSaveBinding, VerifiedCoordinatorReceipt};
 
 pub const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 4096;
@@ -231,6 +236,8 @@ struct SaveIntent {
     line_ending: String,
     #[serde(default)]
     reserved_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_save: Option<provider_save::ProviderIntentMarker>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -372,6 +379,9 @@ impl Service {
                     return Ok(expand_receipt(tx, &document, receipt)?["snapshot"].clone());
                 }
                 if action == "commit_save" || action == "abort_save" {
+                    if document.save_intent.as_ref().is_some_and(|intent| intent.provider_save.is_some()) {
+                        return Err("provider_save_recovery_pending");
+                    }
                     if action == "commit_save" {
                         commit_save(tx, &mut document, request)?;
                     } else {
@@ -981,6 +991,9 @@ fn snapshot(document: &Document) -> Value {
     if let Some(intent) = &document.rename_intent {
         value["rename"] = json!({"operation_id":intent.operation_id,"target_path":intent.target_path});
     }
+    if let Some(marker) = document.save_intent.as_ref().and_then(|intent| intent.provider_save.as_ref()) {
+        value["provider_save"] = marker.public_status(None);
+    }
     value
 }
 fn public_changes(changes: &[Change], content: &str) -> Vec<Value> {
@@ -1170,7 +1183,12 @@ fn open(tx: &Transaction<'_>, request: &Value) -> Result<Value, &'static str> {
         let mut document = decode(tx, &payload)?;
         if document.rename_intent.is_some() || review_store::pending_rename_at(tx, &document.path)?.is_some() { return Err("rename_recovery_pending"); }
         if let Some(intent) = document.save_intent.clone() {
-            if requested_path == intent.target_path {
+            if let Some(marker) = &intent.provider_save {
+                // Seeing old or intended bytes after reopening is an
+                // observation, never proof that publication did not happen or
+                // a substitute for the trusted coordinator receipt.
+                provider_save::retain_on_open(tx, &mut document, marker)?;
+            } else if requested_path == intent.target_path {
                 if disk == intent.expected_disk_revision && disk_content == intent.saved_content {
                     if crate::document_assets::verify_resource_receipts(Path::new(&intent.target_path), &intent.resource_receipts).is_ok() {
                         finish_intent(tx, &mut document, &intent, disk)?;
@@ -2055,6 +2073,7 @@ fn prepare_save(
         encoding: encoding.into(),
         line_ending: line_ending.to_ascii_lowercase(),
         reserved_bytes: 0,
+        provider_save: None,
     };
     let event = next_event(document)?;
     let mut logged_intent =

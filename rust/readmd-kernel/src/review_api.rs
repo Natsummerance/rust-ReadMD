@@ -232,6 +232,133 @@ pub(crate) fn snapshot(app: &Arc<App>, value: &Value) -> ApiResult<Value> {
     Ok(result)
 }
 
+fn provider_plain_text(text: &str) -> bool {
+    // The legacy image helper intentionally treats ambiguous/opaque HTML as
+    // inert. This narrow save protocol cannot use that fallback as proof of
+    // resource-free recovery, including retained and code-example fragments.
+    let lower = text.to_ascii_lowercase();
+    !text.contains("![") && !["<img", "<video", "<audio", "<source", "<object", "<embed", "<iframe"].iter().any(|tag| lower.contains(tag))
+        && crate::document_assets::image_references(text).is_empty()
+}
+fn provider_plain_state(value: &Value) -> Result<(), &'static str> {
+    let plain = provider_plain_text;
+    if !plain(value["content"].as_str().ok_or("review_invalid_request")?) { return Err("provider_save_resources_unsupported"); }
+    for change in value["changes"].as_array().into_iter().flatten() {
+        if change.get("restore_original").is_some() { return Err("provider_save_resources_unsupported"); }
+        for key in ["original", "replacement"] {
+            if !plain(change[key].as_str().ok_or("review_invalid_request")?) { return Err("provider_save_resources_unsupported"); }
+        }
+        for candidate in change["candidate_versions"].as_array().into_iter().flatten() {
+            if !plain(candidate.as_str().ok_or("review_invalid_request")?) { return Err("provider_save_resources_unsupported"); }
+        }
+    }
+    Ok(())
+}
+
+/// Narrow provider adapter. It never invokes the legacy SaveGuard, materializes
+/// resources, resolves a pending change, or re-encodes the frozen byte plan.
+pub(crate) fn prepare_provider_save(
+    app: &Arc<App>, body: &Value, target: &Path, observed: &ObservedFile,
+    plan: &crate::server::provider_write_plan::PreparedWrite, gate: &Guard,
+) -> ApiResult<Value> {
+    gate.verify_profile(&app.paths.data_dir).map_err(|e| error(e.code()))?;
+    let review = body.get("review_session").filter(|value| value.is_object())
+        .ok_or_else(|| error("provider_save_review_required"))?;
+    let source = snapshot(app, review)?;
+    let source_path = source["path"].as_str().ok_or_else(|| error("review_invalid_request"))?;
+    if draft_path(source_path) || crate::paths::canonicalize_or_clean(Path::new(source_path)) != target {
+        return Err(error("provider_save_same_path_required"));
+    }
+    if source.get("rename").is_some() || pending_rename(app, target)?.is_some() { return Err(error("rename_recovery_pending")); }
+    if !source["recovery"].is_null() { return Err(error("review_needs_recovery")); }
+    if body.get("assets").is_some_and(|assets| !assets.is_null() && assets.as_array().is_none_or(|items| !items.is_empty()))
+        || body["base_dir"].as_str().filter(|base| !base.is_empty()).is_some_and(|base|
+            target.parent().map(crate::paths::canonicalize_or_clean) != Some(crate::paths::canonicalize_or_clean(Path::new(base))))
+    { return Err(error("provider_save_resources_unsupported")); }
+    if normalize(body["content"].as_str().ok_or_else(|| error("review_invalid_request"))?) != source["content"]
+        || plan.normalized_source() != source["content"]
+        || source["disk_revision"].as_str() != Some(plan.source_revision())
+        || observed.fingerprint().revision != plan.source_revision()
+    { return Err(error("review_save_conflict")); }
+    provider_plain_state(&source).map_err(error)?;
+    let (original, _) = crate::text_encoding::detect_and_decode(plan.source_bytes());
+    if !provider_plain_text(&original) { return Err(error("provider_save_resources_unsupported")); }
+    // Probe all reachable undo/redo states too: a clean current body does not
+    // prove that retained originals and compensations have no resource needs.
+    let _ = app.review.resource_save_history(&source, |state| {
+        provider_plain_state(state)?;
+        Ok(crate::review::ResourceState { content: state["content"].as_str().ok_or("review_invalid_request")?.into(), steps: Vec::new(), restorations: Vec::new() })
+    }).map_err(error)?;
+    gate.verify_existing(target, observed.fingerprint(), crate::server::provider_write_plan::MAX_BYTES as u64)
+        .map_err(|e| error(e.code()))?;
+    let call = review["call_id"].as_str().filter(|value| !value.is_empty() && value.len() <= 128)
+        .ok_or_else(|| error("review_invalid_request"))?;
+    let request = json!({"action":"prepare_save", "document_id":source["document_id"],
+        "generation":review["generation"],"review_revision":review["review_revision"],"call_id":call,
+        "operation_id":body["provider_operation_id"],"content":source["content"],
+        "disk_revision":plan.source_revision(),"expected_disk_revision":plan.target_revision(),
+        "saved_content":plan.normalized_source(),"edit_steps":[],"restore_projections":[],"history_projections":[],"resource_receipts":[],
+        "encoding":plan.encoding(),"line_ending":plan.line_ending(),
+        "target_path":target.to_string_lossy(),"target_disk_revision":plan.source_revision()});
+    app.review.prepare_provider_save(&request, crate::review::ProviderSavePlan {
+        provider_kind: "ios_file_provider".into(), provider_locator: target.to_string_lossy().into_owned(),
+        source_identity: observed.fingerprint().identity.as_str().into(),
+        source_bytes: plan.source_bytes().to_vec(), target_bytes: plan.encoded_bytes().to_vec(),
+    }).map_err(error)
+}
+
+fn provider_save_identity(value: &Value) -> ApiResult<(&str, &str)> {
+    let id = value["document_id"].as_str().filter(|value| !value.is_empty() && value.len() <= 128)
+        .ok_or_else(|| error("review_invalid_request"))?;
+    let operation = value["operation_id"].as_str().filter(|value| !value.is_empty() && value.len() <= 128)
+        .ok_or_else(|| error("review_invalid_request"))?;
+    Ok((id, operation))
+}
+
+fn provider_save_query(app: &Arc<App>, value: &Value, reconcile: bool) -> ApiResult<Response> {
+    let (id, operation) = provider_save_identity(value)?;
+    let status = app.review.provider_save_status(id, operation).map_err(error)?;
+    if !reconcile || matches!(status["provider_save"]["phase"].as_str(), Some("complete" | "aborted")) { return Ok(Response::json(&status)); }
+    let binding = app.review.provider_save_binding(id, operation).map_err(error)?;
+    if binding.provider_kind != "ios_file_provider" { return Err(error("provider_save_target_unsupported")); }
+    let target = Path::new(&binding.provider_locator);
+    if !crate::server::provider_recovery_path_was_opened(target) { return Err(ApiError::forbidden("review_not_authorized")); }
+    // The native host must acquire fresh security scope. Durable locators are
+    // not permissions, and reading a matching SHA never replays publication.
+    let observed = crate::server::with_document_access(app, target, false, || {
+        let _save = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _gate = document_operations::acquire(&app.paths.data_dir, Duration::from_secs(3)).map_err(|e| error(e.code()))?;
+        Ok(match document_operations::observe(target, crate::server::provider_write_plan::MAX_BYTES as u64) {
+            Ok(Observation::Missing) => crate::review::ProviderSaveObservation::Missing,
+            Ok(Observation::Regular(file)) => crate::review::ProviderSaveObservation::Present {
+                provider_locator: binding.provider_locator.clone(), identity: file.fingerprint().identity.as_str().into(), bytes: file.bytes().to_vec(),
+            },
+            _ => crate::review::ProviderSaveObservation::Unavailable,
+        })
+    }).unwrap_or(crate::review::ProviderSaveObservation::Unavailable);
+    Ok(Response::json(&app.review.observe_provider_save(id, operation, observed).map_err(error)?))
+}
+
+fn provider_save_abort_prepared(app: &Arc<App>, value: &Value) -> ApiResult<Response> {
+    let (id, operation) = provider_save_identity(value)?;
+    let status = app.review.provider_save_status(id, operation).map_err(error)?;
+    if status["provider_save"]["phase"] != "prepared" { return Ok(Response::json(&status)); }
+    let binding = app.review.provider_save_binding(id, operation).map_err(error)?;
+    if binding.provider_kind != "ios_file_provider" { return Err(error("provider_save_target_unsupported")); }
+    // This changes only the app-private journal. An already-opened exact name
+    // can release its Prepared reservation after an external inode replacement;
+    // it must not acquire a new file identity, security scope or write grant.
+    if !crate::server::provider_recovery_path_was_opened(Path::new(&binding.provider_locator)) {
+        return Err(ApiError::forbidden("review_not_authorized"));
+    }
+    let _save = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gate = document_operations::acquire(&app.paths.data_dir, Duration::from_secs(3)).map_err(|e| error(e.code()))?;
+    gate.verify_profile(&app.paths.data_dir).map_err(|e| error(e.code()))?;
+    // The trusted service rechecks phase and the full active intent in the
+    // transaction. A writer that crossed its barrier while we waited wins.
+    Ok(Response::json(&app.review.abort_prepared_provider_save(id, operation).map_err(error)?))
+}
+
 const RENAME_READ_LIMIT: u64 = 32 * 1024 * 1024;
 
 fn rename_request(body: &Value, source: &Path, target: &Path) -> ApiResult<Value> {
@@ -337,6 +464,12 @@ pub fn handle(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
         return Err(error("review_invalid_request"));
     }
     let action = value["action"].as_str().unwrap_or("").to_string();
+    if matches!(action.as_str(), "provider_save_status" | "provider_save_reconcile") {
+        return provider_save_query(app, &value, action == "provider_save_reconcile");
+    }
+    if action == "provider_save_abort_prepared" {
+        return provider_save_abort_prepared(app, &value);
+    }
     if matches!(action.as_str(), "chapter_move_plan" | "chapter_range") {
         return Ok(Response::json(&crate::manuscript::request(app, &value)?));
     }

@@ -46,6 +46,7 @@ pub const SOURCES: &[&str] = &[
     "js/editor/publication-profile.js",
     "js/editor/publication-inline-text.js",
     "js/editor/review.js",
+    "js/editor/provider-save.js",
     "js/editor/ink.js",
     "js/editor/manuscript.js",
     "js/editor/editor.js",

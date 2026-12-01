@@ -1,5 +1,5 @@
 //! Private durable storage for review sessions. Ordinary history never owns it.
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -9,7 +9,7 @@ use std::{
 // This version also fences semantic payload changes, not just SQL columns.
 // Older kernels must reject before ignoring resource restoration/compensation
 // projections or multi-file reservations and persisting a destructive downgrade.
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 pub(crate) const DEFAULT_STORE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(crate) struct Store {
@@ -95,6 +95,16 @@ impl Store {
                  CREATE INDEX IF NOT EXISTS review_refactor_operation ON review_refactor_paths(operation_id);"
             ).map_err(|_| "review_persistence_failed")?;
         }
+        if locked_version < 8 {
+            migration.execute_batch(
+                "CREATE TABLE IF NOT EXISTS review_provider_saves (
+                    operation_id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL,
+                    state TEXT NOT NULL, payload TEXT NOT NULL,
+                    source_bytes BLOB NOT NULL, target_bytes BLOB NOT NULL,
+                    reserved_bytes INTEGER NOT NULL);
+                 CREATE INDEX IF NOT EXISTS review_provider_document ON review_provider_saves(document_id,state);"
+            ).map_err(|_| "review_persistence_failed")?;
+        }
         // Check the complete shape before claiming this schema is supported.
         migration
             .prepare("SELECT id,path,pending_path,payload FROM review_documents LIMIT 0")
@@ -116,6 +126,8 @@ impl Store {
         migration.prepare("SELECT operation_id,plan_hash,state,payload,reserved_bytes FROM review_refactors LIMIT 0")
             .map_err(|_| "review_persistence_failed")?;
         migration.prepare("SELECT path,operation_id FROM review_refactor_paths LIMIT 0")
+            .map_err(|_| "review_persistence_failed")?;
+        migration.prepare("SELECT operation_id,document_id,state,payload,source_bytes,target_bytes,reserved_bytes FROM review_provider_saves LIMIT 0")
             .map_err(|_| "review_persistence_failed")?;
         if locked_version < SCHEMA_VERSION {
             migration
@@ -166,6 +178,25 @@ impl Store {
             .map_err(|_| "review_persistence_failed")?;
         Ok(value)
     }
+
+    /// Inspect an existing current-schema journal without creating its file,
+    /// migrating it, reserving capacity, or changing durable review state.
+    pub(crate) fn read_only<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        let mut connection = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| "review_persistence_failed")?;
+        connection.busy_timeout(Duration::from_secs(3)).map_err(|_| "review_persistence_failed")?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| "review_persistence_failed")?;
+        if version != SCHEMA_VERSION { return Err("review_persistence_failed"); }
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|_| "review_persistence_failed")?;
+        let value = f(&transaction)?;
+        transaction.commit().map_err(|_| "review_persistence_failed")?;
+        Ok(value)
+    }
 }
 
 pub(crate) fn used_bytes(tx: &Transaction<'_>) -> Result<usize, &'static str> {
@@ -179,9 +210,42 @@ pub(crate) fn used_bytes(tx: &Transaction<'_>) -> Result<usize, &'static str> {
               + COALESCE((SELECT SUM(length(CAST(payload AS BLOB))+length(operation_id)+length(document_id)+length(source_path)+length(target_path)+length(state)) FROM review_renames),0)
               + COALESCE((SELECT SUM(length(operation_id)) FROM review_rename_abandoned),0)
               + COALESCE((SELECT SUM(length(CAST(payload AS BLOB))+length(operation_id)+length(plan_hash)+length(state)+reserved_bytes) FROM review_refactors),0)
-              + COALESCE((SELECT SUM(length(path)+length(operation_id)) FROM review_refactor_paths),0)",
+              + COALESCE((SELECT SUM(length(path)+length(operation_id)) FROM review_refactor_paths),0)
+              + COALESCE((SELECT SUM(length(CAST(payload AS BLOB))+length(operation_id)+length(document_id)+length(state)+length(source_bytes)+length(target_bytes)+reserved_bytes) FROM review_provider_saves),0)",
         [],|row|row.get(0)).map_err(|_|"review_persistence_failed")?;
     usize::try_from(used).map_err(|_| "review_persistence_failed")
+}
+
+pub(crate) fn provider_save(tx: &Transaction<'_>, operation: &str) -> Result<Option<(String, String, String)>, &'static str> {
+    tx.query_row("SELECT document_id,state,payload FROM review_provider_saves WHERE operation_id=?1", [operation],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional().map_err(|_| "review_persistence_failed")
+}
+
+pub(crate) fn provider_save_bytes(tx: &Transaction<'_>, operation: &str) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
+    tx.query_row("SELECT source_bytes,target_bytes FROM review_provider_saves WHERE operation_id=?1", [operation],
+        |row| Ok((row.get(0)?, row.get(1)?))).map_err(|_| "review_persistence_failed")
+}
+
+pub(crate) fn insert_provider_save(
+    tx: &Transaction<'_>, operation: &str, document: &str, state: &str, payload: &str,
+    source: &[u8], target: &[u8], reserved: usize,
+) -> Result<(), &'static str> {
+    let reserved = i64::try_from(reserved).map_err(|_| "review_budget")?;
+    tx.execute("INSERT INTO review_provider_saves(operation_id,document_id,state,payload,source_bytes,target_bytes,reserved_bytes) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![operation, document, state, payload, source, target, reserved]).map_err(|_| "review_persistence_failed")?;
+    Ok(())
+}
+
+pub(crate) fn update_provider_save(
+    tx: &Transaction<'_>, operation: &str, state: &str, payload: &str, reserved: usize,
+) -> Result<(), &'static str> {
+    let reserved = i64::try_from(reserved).map_err(|_| "review_budget")?;
+    if tx.execute("UPDATE review_provider_saves SET state=?2,payload=?3,reserved_bytes=?4 WHERE operation_id=?1",
+        params![operation, state, payload, reserved]).map_err(|_| "review_persistence_failed")? != 1 {
+        return Err("review_persistence_failed");
+    }
+    Ok(())
 }
 
 pub(crate) fn rename_operation(tx: &Transaction<'_>, operation: &str) -> Result<Option<String>, &'static str> {

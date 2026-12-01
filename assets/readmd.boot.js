@@ -2130,6 +2130,33 @@ window.ReadMDDocumentAccess = (() => {
   return { acquire, releaseTabs, releaseSelection: releasePath };
 })();
 
+// Display provenance only. A retained copy flag never grants native file access.
+window.ReadMDFileCopy = (() => {
+  let node = null;
+  const chinese = () => /^zh/i.test(window.i18n?.currentLang || 'zh');
+  const label = () => window.READMD_MOBILE === true
+    ? (chinese() ? '应用内副本' : 'App copy')
+    : (window.i18n?.t('app.browserCopy') || 'browser copy');
+  const title = (name, copy) => copy === true ? `${name} (${label()})` : name;
+  function notice(tab) {
+    // Markdown may contain this same ID. Only this private reference owns UI.
+    if (!tab || tab.browserCopy !== true || tab.isVirtual || state.mode === 'welcome') { node?.remove(); node = null; return; }
+    const column = $('document-column');
+    if (!column) return;
+    if (!node) {
+      node = document.createElement('div'); node.id = 'document-copy-notice';
+      node.setAttribute('role', 'status');
+      Object.assign(node.style, { flex: '0 0 auto', padding: '6px 12px', fontSize: '12px', lineHeight: '1.5',
+        color: 'var(--fg)', background: 'var(--bg2)', borderBottom: '1px solid var(--border)' });
+    }
+    if (node.parentNode !== column) column.prepend(node);
+    node.textContent = chinese()
+      ? `${label()}：保存只修改此副本，不会写回原文件。`
+      : `${label()}: saving changes only this copy, not the original file.`;
+  }
+  return { title, notice };
+})();
+
 function getActiveTab() {
   return state.tabs.find(t => t.id === state.activeTabId) || null;
 }
@@ -2161,6 +2188,7 @@ function syncStateFromActiveTab() {
   state.is_code = !!tab.is_code;
   state.code_lang = tab.code_lang || '';
   state.ext = tab.ext || '';
+  window.ReadMDFileCopy.notice(tab);
   if (tab.readerMode) state.pagination.mode = tab.readerMode;
 }
 
@@ -2198,6 +2226,9 @@ function revealTabInTrack(container, tab) {
 function localizeOpenTabs() {
   const t = (key, params) => window.i18n ? window.i18n.t(key, params) : key;
   const tabs = new Map((state.tabs || []).map(tab => [tab.id, tab]));
+  for (const tab of tabs.values()) if (tab.browserCopy === true) {
+    tab.title = window.ReadMDFileCopy.title(tab.name || t('tabs.untitled'), true);
+  }
   for (const row of document.querySelectorAll('#doc-tabs-bar .tab-item')) {
     const tab = tabs.get(row.dataset.tabId); if (!tab) continue;
     const close = t('tabs.closeTab');
@@ -2206,10 +2237,21 @@ function localizeOpenTabs() {
     const reason = tab.externalChanged ? t('toast.saveConflict') : tab.isDirty ? t('tabs.dirty') : '';
     const dot = row.querySelector('.tab-dirty'); if (dot) dot.title = reason;
     if (reason) row.setAttribute('aria-description', reason); else row.removeAttribute('aria-description');
-    if (!tab.title && !tab.name && !row.querySelector('.tab-title-input')) {
-      const title = row.querySelector('.tab-title'); if (title) title.textContent = t('tabs.untitled');
+    if ((tab.browserCopy === true || !tab.title && !tab.name) && !row.querySelector('.tab-title-input')) {
+      const title = row.querySelector('.tab-title'); if (title) title.textContent = tab.title || t('tabs.untitled');
     }
   }
+  for (const row of document.querySelectorAll('#doc-tabs-dropdown .doc-tabs-dropdown-item')) {
+    const tab = tabs.get(row.dataset.tabId), label = row.querySelector('span');
+    if (tab?.browserCopy === true && label) label.textContent = tab.title + (tab.isDirty ? ' •' : '');
+  }
+  const active = getActiveTab();
+  if (active?.browserCopy === true && state.mode !== 'welcome') {
+    state.sourceName = active.title;
+    document.title = active.title + ' - ReadMD';
+    if (typeof setFileTitle === 'function') setFileTitle(active.title, !active.isVirtual && hasPy, active.path);
+  }
+  if (typeof syncFileSidebar === 'function') syncFileSidebar();
 }
 
 function syncTopTabOverflow({ reveal = false } = {}) {
@@ -2424,6 +2466,7 @@ function renderTabsBar() {
       item.setAttribute('role', 'menuitem');
       item.tabIndex = -1;
       item.className = 'doc-tabs-dropdown-item' + (tab.id === state.activeTabId ? ' active' : '');
+      item.dataset.tabId = tab.id;
       item.type = 'button';
       const label = document.createElement('span');
       label.textContent = (tab.title || tab.name) + (tab.isDirty ? ' •' : '');
@@ -3305,6 +3348,7 @@ async function closeAllTabs() {
         }
       }
       tabs.push({ key, path, name, dir: text(item.dir), source: text(item.source, 64), originPath: text(item.originPath), renamePending,
+        ...(item.browserCopy === true ? { browserCopy: true } : {}),
         reviewPath: /^draft:[A-Za-z0-9_.-]{1,180}$/.test(item.reviewPath || '') ? item.reviewPath : '',
         revision: text(item.revision, 256), dirty: item.dirty === true, unsavedCreation: item.unsavedCreation === true,
         readerMode: item.readerMode === 'continuous' ? 'continuous' : 'paged',
@@ -3317,6 +3361,7 @@ async function closeAllTabs() {
     // A newly created file at an old renamed path must never share its drafts.
     const tabs = state.tabs.filter(tab => !excluded.has(tab)).map(tab => ({ key: tab.recoveryKey ||= ((tab.path || tab._renamePending?.old_path ? 'file:' : 'draft:') + tab.id), path: tab.path || tab._renamePending?.old_path || '',
       name: tab.name || tab.title, dir: tab.dir, source: tab.source, originPath: tab.originPath, revision: tab.revision,
+      ...(tab.browserCopy === true ? { browserCopy: true } : {}),
       reviewPath: tab.reviewPath || '',
       dirty: !!tab.isDirty, unsavedCreation: !!tab.unsavedCreation, readerMode: tab.readerMode,
       readerPage: tab.readerPage, scrollPos: tab.scrollPos, renamePending: tab._renamePending || null }));
@@ -3492,7 +3537,9 @@ async function closeAllTabs() {
     const content = (!file || dirty) ? (draft?.content ?? receipt?.review?.content ?? '') : file.content;
     return { id: 'tab_' + crypto.randomUUID(), mode: file ? 'file' : 'virtual', source: file ? 'file' : (descriptor.source || 'recovery'),
       path: file?.path || null, dir: file?.dir || draft?.entry.context?.dir || descriptor.dir,
-      name: file?.name || descriptor.name || 'document.md', title: file?.name || descriptor.name || 'document.md',
+      name: file?.name || descriptor.name || 'document.md',
+      title: window.ReadMDFileCopy.title(file?.name || descriptor.name || 'document.md', descriptor.browserCopy),
+      browserCopy: descriptor.browserCopy === true,
       content, fixed: content, original: file?.original ?? file?.content ?? (dirty || descriptor.unsavedCreation ? '' : content),
       revision: dirty ? descriptor.revision : (file?.revision || ''), mtime: file?.mtime || 0,
       size: file?.size || 0, encoding: file?.encoding || 'utf-8', fixes: file?.fix_details ?? file?.fixes ?? [], stats: file?.stats || {},
@@ -3514,7 +3561,7 @@ async function closeAllTabs() {
     const original = JSON.parse(JSON.stringify(raw));
     protectedDescriptors.set(descriptor.key, original);
     return { ...descriptor, id, path: descriptor.path || null, recoveryKey: descriptor.key,
-      mode: 'unavailable', source: descriptor.source || 'recovery', title: descriptor.name,
+      mode: 'unavailable', source: descriptor.source || 'recovery', title: window.ReadMDFileCopy.title(descriptor.name, descriptor.browserCopy),
       content: null, original: null, fixed: null, isDirty: true, isVirtual: !descriptor.path,
       _restoreUnavailable: { recovery: true }, _restoreDescriptor: original };
   }
@@ -3585,7 +3632,7 @@ async function closeAllTabs() {
           const raw = stored.tabs[index];
           return ['key', 'path', 'name', 'dir', 'source', 'originPath', 'revision', 'reviewPath'].every(key => raw[key] === undefined ||
             typeof raw[key] === 'string' && raw[key].length <= (key === 'name' ? 512 : key === 'source' ? 64 : key === 'revision' ? 256 : 32768)) &&
-            ['dirty', 'unsavedCreation'].every(key => raw[key] === undefined || typeof raw[key] === 'boolean') &&
+            ['dirty', 'unsavedCreation', 'browserCopy'].every(key => raw[key] === undefined || typeof raw[key] === 'boolean') &&
             (!raw.renamePending || JSON.stringify(canonical(tab.renamePending)) === JSON.stringify(canonical(raw.renamePending)));
         }));
       if (!untouched()) {
@@ -3673,7 +3720,7 @@ async function closeAllTabs() {
               // Dirty recovery uses protected descriptors, never this clean view.
               if (!descriptor.path || descriptor.dirty || descriptor.unsavedCreation) return null;
               return { ...descriptor, id: 'tab_' + crypto.randomUUID(), recoveryKey: descriptor.key,
-                mode: 'unavailable', source: 'file', title: descriptor.name, content: null, original: null, fixed: null,
+                mode: 'unavailable', source: 'file', title: window.ReadMDFileCopy.title(descriptor.name, descriptor.browserCopy), content: null, original: null, fixed: null,
                 isDirty: false, isVirtual: false, _restoreUnavailable: { status: unavailableStatus } };
             }
             return recoveredTab(descriptor, file, draft, receipt, pending);
@@ -3736,7 +3783,7 @@ async function closeAllTabs() {
       // ACK may have been lost before another window adopted this intent.
       unconfirmed?.session?.tabs.some(tab => tab.renamePending?.operation_id === id))) };
   window.addEventListener('pagehide', () => { captureReaderState(getActiveTab()); persist(); write(); });
-  window.addEventListener('readmd:language-changed', () => { if (getActiveTab()?._restoreUnavailable) void renderActiveTab(); });
+  window.addEventListener('readmd:language-changed', () => { localizeOpenTabs(); window.ReadMDFileCopy.notice(getActiveTab()); if (getActiveTab()?._restoreUnavailable) void renderActiveTab(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { captureReaderState(getActiveTab()); persist(); write(); } });
 })();
 
@@ -8129,6 +8176,7 @@ window.ReadMDPublication=(()=>{
 /* ---------------- 打开 / 渲染 ---------------- */
 
 function setFileTitle(name, canRename, fullPath) {
+  window.ReadMDFileCopy?.notice(name && typeof getActiveTab === 'function' ? getActiveTab() : null);
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   const el = $('file-title');
   if (!el) return;
@@ -8341,7 +8389,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         { assets: d.assets, originPath: d.path, _lifecycleOwner }, _sessionQueued);
       return;
     }
-    const isBrowserCopy = force && browserCopy === null
+    const isBrowserCopy = browserCopy === null
       ? (existingTab ? existingTab.browserCopy === true : false)
       : browserCopy === true;
     const fileFields = {
@@ -8354,7 +8402,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
       content: d.content,
       original: d.original != null ? d.original : d.content,
       fixed: d.content,
-      title: isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name,
+      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
       fixes: d.fix_details ?? d.fixes ?? [],
       stats: d.stats || {},
       size: d.size,
@@ -8430,7 +8478,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
       } else {
         showToast(_t('toast.opened', { name: d.name }), 4000);
       }
-      const displayTitle = isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name;
+      const displayTitle = fileFields.title;
       document.title = displayTitle + ' - ReadMD';
       setFileTitle(displayTitle, hasPy, d.path);
       addRecent(d.path);
@@ -13036,28 +13084,6 @@ async function saveAsSnapshot(snapshot, options = {}) {
   const suggested = String(snapshot.name || 'document.md').replace(/[\\/]/g, '_');
   if (!hasPy) {
     const blob = new Blob([snapshot.content], { type: 'text/markdown;charset=utf-8' });
-    if (window.READMD_MOBILE && typeof window.ReadMDNativeSaveDocument !== 'function') {
-      window.ReadMDReview?.finishSave(snapshot.tab);
-      showToast(window.i18n.t('toast.saveFailed') + window.i18n.t('audit.invalidResponse'));
-      return false;
-    }
-    if (typeof window.ReadMDNativeSaveDocument === 'function') {
-      try {
-        await window.ReadMDRecovery?.flush();
-        if (snapshot.assets?.length) {
-          const asset = snapshot.assets[0];
-          const name = String(asset?.reference || asset?.path || '…').split(/[\\/]/).pop();
-          throw new Error(window.i18n.t('warn.asset_copy_failed', { name }));
-        }
-        const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
-        if (!outcome || outcome.canceled) return false;
-        if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));
-        showToast(window.i18n.t('toast.exportSuccess') + ' · ' + window.i18n.t('storage.draftKept'));
-        // Exporting a copy does not change this tab's identity, dirty state, or recovery snapshot.
-        return !options.exitAfterSave;
-      } catch (error) { showToast(window.i18n.t('toast.saveFailed') + error.message); return false; }
-      finally { window.ReadMDReview?.finishSave(snapshot.tab); }
-    }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = suggested;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     await window.ReadMDRecovery?.flush();
@@ -15759,6 +15785,14 @@ window.ReadMDReview = (() => {
   const activeView = () => window.cmView || null;
   const callId = () => 'review-' + (window.crypto?.randomUUID?.() || (Date.now().toString(36) + '-' + (++serial).toString(36)));
   const t = key => window.i18n?.t(key) || key;
+  const providerPending = rec => Boolean(rec?.providerSave && rec.providerSave.phase !== 'complete');
+  const providerMarker = value => value && typeof value.operation_id === 'string' && /^[a-zA-Z0-9_:-]{1,128}$/.test(value.operation_id) &&
+    ['prepared', 'publication_unknown', 'requesting', 'complete'].includes(value.phase);
+  function providerMessage() {
+    return /^zh/i.test(window.i18n?.currentLang || 'zh')
+      ? '原件保存待核验；草稿和审阅已保留。点按核验，也可另存副本。'
+      : 'Original save needs verification. Draft and review retained. Tap to check, or export a copy.';
+  }
   function failure(code, message) { const error = new Error(message || code); error.code = code; return error; }
   function message(error) {
     const code = error?.code || '';
@@ -15914,16 +15948,17 @@ window.ReadMDReview = (() => {
     if (view && view === activeView() && activeTab() === rec.tab && effects.has(CM)) view.dispatch({ effects: effects.get(CM).of(null) });
     if (activeTab() === rec.tab && typeof state !== 'undefined' && state.editing) {
       let status = document.getElementById('review-persistence-status');
-      if (rec.error && !status) {
+      if ((rec.error || providerPending(rec)) && !status) {
         status = document.createElement('button'); status.id = 'review-persistence-status'; status.type = 'button';
         status.className = 'review-persistence-status'; status.setAttribute('role', 'status');
         status.addEventListener('click', () => { void retry(activeTab()); });
         document.getElementById('edit-wrap')?.appendChild(status);
       }
       if (status) {
-        status.hidden = !rec.error;
-        status.textContent = rec.error ? message(rec.error) : '';
+        status.hidden = !rec.error && !providerPending(rec);
+        status.textContent = providerPending(rec) ? providerMessage() : rec.error ? message(rec.error) : '';
         status.title = t('reader.refresh'); status.setAttribute('aria-label', status.textContent + ' · ' + t('reader.refresh'));
+        status.disabled = Boolean(rec.providerChecking || rec.saving);
       }
     }
     if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent('readmd:review-state', { detail: { tabId: rec.tab.id, snapshot: rec.snapshot, busy: Boolean(rec.processing || rec.saving), error: rec.error?.code || null } }));
@@ -15952,8 +15987,18 @@ window.ReadMDReview = (() => {
   function acknowledge(rec, snapshot) {
     rec.snapshot = snapshot; rec.path = snapshot.path || rec.path;
     rec.tab.reviewSession = { document_id: snapshot.document_id, generation: snapshot.generation, review_revision: snapshot.review_revision };
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      if (rec.providerSave && rec.providerSave.operation_id !== snapshot.provider_save.operation_id) {
+        rec.error = failure('review_conflict');
+      } else rec.providerSave = { ...snapshot.provider_save, document_id: snapshot.document_id };
+    }
   }
   function receive(rec, snapshot, before, op = {}) {
+    // A provider's uncertain publication is not an ordinary remote edit. Keep
+    // the live draft, every queued transaction and the durable review intact.
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      acknowledge(rec, snapshot); rec.tab.isDirty = true; refresh(rec); return;
+    }
     const next = remoteEdits(before, snapshot, op), oldLocal = rec.local;
     let projected = next;
     const rebased = [];
@@ -15996,6 +16041,17 @@ window.ReadMDReview = (() => {
   }
   async function hydrate(rec, snapshot, initial) {
     const tab = rec.tab, stored = rec.recoveryDraft?.content, mark = rec.recoveryDraft?.review;
+    if (providerMarker(snapshot.provider_save) && snapshot.provider_save.phase !== 'complete') {
+      if (typeof stored === 'string' && rec.local === initial && !rec.queue.length && rec.local !== lf(stored)) {
+        const before = rec.local; rec.local = rec.base = lf(stored);
+        writeVisible(rec, before, diff(before, rec.local), rec.local);
+      }
+      acknowledge(rec, snapshot);
+      if (!rec.queue.length && rec.local !== snapshot.content) rec.queue.push({ kind: 'edit', before: snapshot.content,
+        after: rec.local, edits: diff(snapshot.content, rec.local), origin: 'editor', call_id: callId() });
+      rec.recoveryResolved = true; tab._reviewRestorePending = false; tab.isDirty = true;
+      refresh(rec); return snapshot;
+    }
     if (!rec.recoveryResolved && typeof stored === 'string' && lf(stored) !== snapshot.content) {
       const draft = lf(stored);
       tab._reviewRestorePending = true;
@@ -16043,10 +16099,10 @@ window.ReadMDReview = (() => {
   // pending metadata are the fences for reads and queued writes here.
   const renameReserved = rec => Boolean(rec.renaming || rec.tab._renamePending);
   function pump(rec) {
-    if (rec.processing || rec.saving || rec.adopting || renameReserved(rec) || rec.error || rec.unsupported) return rec.processing;
+    if (rec.processing || rec.saving || providerPending(rec) || rec.adopting || renameReserved(rec) || rec.error || rec.unsupported) return rec.processing;
     rec.processing = (async () => {
       if (!await open(rec)) return;
-      while (rec.queue.length && !rec.saving && !rec.adopting && !renameReserved(rec) && !rec.error) {
+      while (rec.queue.length && !rec.saving && !providerPending(rec) && !rec.adopting && !renameReserved(rec) && !rec.error) {
         const op = rec.queue.shift();
         const before = rec.snapshot.content;
         let cancelListener;
@@ -16114,12 +16170,12 @@ window.ReadMDReview = (() => {
       if (renameReserved(rec)) return false;
       enqueueEdit(rec, rec.local, current, diff(rec.local, current), 'editor');
     }
-    if (!await open(rec) || rec.error || rec.saving) return false;
+    if (!await open(rec) || rec.error || rec.saving || providerPending(rec)) return false;
     while (rec.queue.length || rec.processing) {
       if (renameReserved(rec)) return false;
       if (rec.adoption) { if (!await rec.adoption) return false; continue; }
       await (pump(rec) || rec.processing);
-      if (rec.error || rec.saving) return false;
+      if (rec.error || rec.saving || providerPending(rec)) return false;
     }
     return rec.snapshot.content === rec.local;
   }
@@ -16350,6 +16406,7 @@ window.ReadMDReview = (() => {
   }
   function history(redo = false) {
     const tab = activeTab(), rec = tab && records.get(tab);
+    if (providerPending(rec)) { if (typeof showToast === 'function') showToast(providerMessage(), 6000); return true; }
     if (tab?._renamePending || tab?._renameInFlight) { notifyError(failure('review_busy')); return true; }
     if (!rec || rec.unsupported) return false;
     if (!rec.queue.length && !rec.processing && rec.snapshot && rec.snapshot[redo ? 'can_redo' : 'can_undo'] === false) return true;
@@ -16368,14 +16425,14 @@ window.ReadMDReview = (() => {
     return false;
   }
   function resumeAdoption(rec) {
-    if (renameReserved(rec) || rec.adoption || rec.error || !rec.deferredAdoption) return;
+    if (renameReserved(rec) || providerPending(rec) || rec.adoption || rec.error || !rec.deferredAdoption) return;
     const documentId = rec.deferredAdoption; rec.deferredAdoption = null;
     void adopt(null, rec.tab, documentId);
   }
   function adopt(snapshot, tab = activeTab(), documentId = snapshot?.document_id) {
     const rec = tab && records.get(tab);
     if (!rec?.snapshot || !documentId || documentId !== rec.snapshot.document_id) return Promise.resolve(false);
-    if (renameReserved(rec)) return Promise.resolve(deferAdoption(rec, documentId));
+    if (renameReserved(rec) || providerPending(rec)) return Promise.resolve(deferAdoption(rec, documentId));
     const renameEpoch = rec.renameEpoch;
     const previous = rec.adoption || Promise.resolve(true);
     const work = previous.catch(() => false).then(async () => {
@@ -16449,6 +16506,50 @@ window.ReadMDReview = (() => {
     if (!rec?.snapshot || rec.unsupported) return null;
     rec.saving = true; refresh(rec);
     return cas(rec);
+  }
+  function beginProviderSave(tab, operationId, expected) {
+    const rec = tab && records.get(tab);
+    if (!rec?.snapshot || !rec.saving || providerPending(rec) || !providerMarker({ operation_id: operationId, phase: 'requesting' }) ||
+        expected?.document_id !== rec.snapshot.document_id || expected.generation !== rec.snapshot.generation || expected.review_revision !== rec.snapshot.review_revision) return null;
+    rec.providerSave = { operation_id: operationId, document_id: rec.snapshot.document_id,
+      phase: 'requesting', retained: true, can_retry_write: false };
+    refresh(rec); return { ...rec.providerSave };
+  }
+  function retainProviderSave(tab, operationId, marker) {
+    const rec = tab && records.get(tab);
+    if (!rec?.providerSave || rec.providerSave.operation_id !== operationId) return false;
+    if (marker && (!providerMarker(marker) || marker.operation_id !== operationId)) return false;
+    rec.providerSave = { ...rec.providerSave, ...(marker || {}), document_id: rec.providerSave.document_id,
+      operation_id: operationId, phase: marker?.phase === 'prepared' ? 'prepared' : 'publication_unknown',
+      retained: true, can_retry_write: false, verified: false };
+    rec.tab.isDirty = true; refresh(rec); return true;
+  }
+  function finishProviderSave(tab, operationId) {
+    const rec = tab && records.get(tab);
+    if (!rec?.providerSave || rec.providerSave.operation_id !== operationId) return false;
+    rec.providerSave = null; resumeAdoption(rec); pump(rec); refresh(rec); return true;
+  }
+  function providerAborted(tab, operationId, snapshot) {
+    const rec = tab && records.get(tab), before = rec?.snapshot;
+    if (!before || !rec.providerSave || rec.providerSave.operation_id !== operationId ||
+        rec.providerSave.document_id !== snapshot?.document_id || before.document_id !== snapshot.document_id ||
+        typeof snapshot.content !== 'string' || lf(snapshot.content) !== snapshot.content || !Array.isArray(snapshot.changes) ||
+        !Number.isSafeInteger(snapshot.generation) || !Number.isSafeInteger(snapshot.review_revision) ||
+        !Number.isSafeInteger(snapshot.last_event_id) || snapshot.last_event_id < (before.last_event_id || 0) ||
+        snapshot.status !== 'ready' || snapshot.recovery != null || snapshot.save_intent != null || snapshot.provider_save != null ||
+        ['generation', 'review_revision', 'revision', 'disk_revision', 'content', 'encoding', 'line_ending', 'saved_revision', 'can_undo', 'can_redo']
+          .some(key => snapshot[key] !== before[key]) || JSON.stringify(snapshot.changes) !== JSON.stringify(before.changes)) return false;
+    // Abort changes journal metadata only. Keep the local draft/queue and all
+    // tab file fields untouched; finishing the reservation resumes that queue.
+    acknowledge(rec, snapshot); rec.opening = Promise.resolve(snapshot);
+    return finishProviderSave(tab, operationId);
+  }
+  function providerSave(tab = activeTab()) {
+    const rec = tab && records.get(tab);
+    return providerPending(rec) ? { ...rec.providerSave } : null;
+  }
+  function providerChecking(tab, checking) {
+    const rec = tab && records.get(tab); if (rec) { rec.providerChecking = checking; refresh(rec); }
   }
   function saveStageEdits(before, stages, finalContent) {
     // Compose a piece table, retaining original source spans. Inserted text is
@@ -16534,7 +16635,7 @@ window.ReadMDReview = (() => {
   function refactorState(tab) {
     if (!tab) return null;
     const rec = records.get(tab);
-    if (rec && (rec.unsupported || rec.error || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
+    if (rec && (rec.unsupported || rec.error || providerPending(rec) || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
     return Object.freeze({ path: tab.path || '', revision: tab.revision || '', content: source(tab),
       editGeneration: tab.editGeneration || 0, recorded: Boolean(rec),
       document_id: rec?.snapshot?.document_id || null, generation: rec?.snapshot?.generation ?? null,
@@ -16560,7 +16661,7 @@ window.ReadMDReview = (() => {
             (typeof state !== 'undefined' && Array.isArray(state.tabs) && !state.tabs.includes(tab))) return null;
         seen.add(tab);
         const rec = records.get(tab), current = source(tab), head = rec?.snapshot;
-        if (rec && (rec.unsupported || rec.error || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
+        if (rec && (rec.unsupported || rec.error || providerPending(rec) || rec.processing || rec.saving || rec.adopting || rec.adoption || rec.queue.length)) return null;
         if (new TextEncoder().encode(snapshot.content).byteLength > MAX_BYTES) return null;
         const already = Boolean(head && head.document_id === snapshot.document_id && head.generation === snapshot.generation &&
           head.review_revision === snapshot.review_revision && head.content === snapshot.content && current === snapshot.content &&
@@ -16615,6 +16716,7 @@ window.ReadMDReview = (() => {
   function endRename(tab) { const rec = tab && records.get(tab); if (rec) { rec.renaming = false; resumeAdoption(rec); pump(rec); refresh(rec); } }
   function retry(tab = activeTab()) {
     const rec = tab && records.get(tab); if (!rec) return Promise.resolve(true);
+    if (providerPending(rec)) return window.ReadMDProviderSave?.resume(tab, { reconcile: true }) || Promise.resolve(false);
     rec.error = null;
     if (!rec.snapshot) rec.opening = null;
     resumeAdoption(rec);
@@ -16699,11 +16801,12 @@ window.ReadMDReview = (() => {
     const footer = document.getElementById('statusbar'); if (!footer) return;
     let marker = document.getElementById('status-review');
     const changes = rec?.snapshot?.changes || [], pending = changes.filter(change => change.decision === 'pending').length;
-    const conflict = Boolean(rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
+    const conflict = Boolean(providerPending(rec) || rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
     if (!marker && (pending || conflict)) {
       marker = document.createElement('button'); marker.id = 'status-review'; marker.type = 'button'; marker.className = 'status-review';
       marker.addEventListener('click', async () => {
         const tab = activeTab(); if (!tab) return;
+        if (providerPending(records.get(tab))) { await retry(tab); return; }
         if (typeof state !== 'undefined' && !state.editing && typeof toggleEdit === 'function') await toggleEdit();
         if (activeTab() === tab) navigate(1, tab);
       });
@@ -16711,7 +16814,7 @@ window.ReadMDReview = (() => {
     }
     if (marker) {
       marker.hidden = !(pending || conflict);
-      marker.textContent = conflict ? t('review.conflict') : t('review.pending') + ' · ' + pending;
+      marker.textContent = providerPending(rec) ? providerMessage() : conflict ? t('review.conflict') : t('review.pending') + ' · ' + pending;
       marker.title = marker.textContent; marker.setAttribute('aria-label', marker.textContent);
       marker.dataset.reviewDocumentId = rec?.snapshot?.document_id || '';
     }
@@ -16746,12 +16849,344 @@ window.ReadMDReview = (() => {
       { key: 'Alt-ArrowUp', run: () => { navigate(-1, tab); return true; } },
     ]))];
   }
-  document.addEventListener?.('readmd:document-loaded', () => statusContext(records.get(activeTab())));
-  window.addEventListener?.('readmd:language-changed', () => statusContext(records.get(activeTab())));
+  function refreshActiveReview() {
+    const rec = records.get(activeTab());
+    if (rec) refresh(rec);
+    else {
+      statusContext(null);
+      const status = document.getElementById('review-persistence-status'); if (status) status.hidden = true;
+    }
+  }
+  document.addEventListener?.('readmd:document-loaded', refreshActiveReview);
+  window.addEventListener?.('readmd:language-changed', refreshActiveReview);
   return { lf, documentEdits, ensure, restore, mount, detach, extension, onEditorUpdate, flush, flushAll, capture, captureManualRange, applyManualRange, propose, codeTarget, codeOutput, codeBatchTarget, codeBatchRun, codeBatchOutput, resolve, discard, history, runAi, cancelAi,
-    prepareSave, saved, finishSave, beginRename, renamed, refactorState, validateRefactorGroup, applyRefactorGroup, endRename, retry, navigate, adopt, snapshot: tab => records.get(tab || activeTab())?.snapshot || null,
-    busy: tab => { const rec = records.get(tab || activeTab()); return Boolean(rec && (rec.processing || rec.saving || rec.queue.length)); } };
+    prepareSave, saved, finishSave, beginProviderSave, retainProviderSave, finishProviderSave, providerAborted, providerSave, providerChecking, providerMessage,
+    beginRename, renamed, refactorState, validateRefactorGroup, applyRefactorGroup, endRename, retry, navigate, adopt, snapshot: tab => records.get(tab || activeTab())?.snapshot || null,
+    busy: tab => { const rec = records.get(tab || activeTab()); return Boolean(rec && (rec.processing || rec.saving || providerPending(rec) || rec.providerChecking || rec.queue.length)); } };
 })();
+
+;
+'use strict';
+// iOS provider transactions extend the existing editor action boundary.
+// Load after preview.js and review.js; desktop/Android keep their save path.
+window.ReadMDProviderSave = (() => {
+  // The native iOS scope bridge identifies the original-document save flow.
+  // Android private copies and desktop saves keep their existing writer path.
+  const providerDocumentSaves = new WeakMap();
+  const rejectionCandidates = new Set([
+    'encoding_unrepresentable', 'unsupported_encoding', 'review_not_authorized', 'review_save_conflict',
+    'review_needs_recovery', 'rename_recovery_pending', 'review_stale_generation', 'review_stale_revision',
+    'review_budget', 'cancelled', 'review_invalid_request', 'review_not_found', 'review_save_in_progress', 'review_call_conflict',
+    'provider_save_budget', 'provider_save_encoding_change_unsupported', 'provider_save_encoding_not_lossless',
+    'provider_save_mixed_line_endings_unsupported', 'provider_save_math_migration_unsupported', 'provider_save_resources_unsupported',
+    'provider_save_target_unsupported', 'provider_save_same_path_required', 'provider_save_operation_id_required', 'provider_save_review_required',
+    'provider_save_atomic_replace_unavailable', 'provider_save_cross_volume_unsupported',
+    'document_operation_identity_changed', 'document_operation_revision_changed', 'document_operation_unavailable',
+    'document_operation_unsupported', 'document_operation_busy'
+  ]);
+  function isIosOriginalSave(snapshot) {
+    return Boolean(snapshot.path && snapshot.tab?.browserCopy !== true && window.webkit?.messageHandlers?.readmdDocumentAccess);
+  }
+  function providerSaveReceipt(snapshot, result) {
+    // Private staging cleanup is separate from publication proof. Its fields
+    // neither establish nor invalidate a receipt and are never rendered here.
+    const receipt = result?.provider_save, review = result?.review, expected = snapshot.review_session;
+    return Boolean(expected?.document_id && result?.ok === true && result.saved === true && receipt?.verified === true &&
+      receipt.phase === 'complete' && receipt.operation_id === snapshot.provider_operation_id &&
+      result.document_id === expected.document_id && review?.document_id === expected.document_id &&
+      Number.isSafeInteger(review.generation) && review.generation >= expected.generation &&
+      Number.isSafeInteger(review.review_revision) && review.review_revision >= expected.review_revision && Array.isArray(review.changes) &&
+      typeof result.revision === 'string' && result.revision && typeof result.saved_content === 'string' &&
+      typeof result.encoding === 'string' && result.encoding === snapshot.encoding &&
+      window.ReadMDReview.lf(review.content) === review.content && window.ReadMDReview.lf(result.saved_content) === review.content &&
+      (snapshot.providerRestored ? window.ReadMDReview.lf(snapshot.content) === review.content : result.saved_content === snapshot.content));
+  }
+  function providerSaveNotice() {
+    showToast(window.ReadMDReview.providerMessage(), 8000);
+  }
+  const chinese = () => /^zh/i.test(window.i18n?.currentLang || 'zh');
+  const readable = text => typeof text === 'string' && text.trim() && !/\{[\w.-]+\}/.test(text);
+  function providerText(key, params = {}) {
+    const text = window.i18n?.t(key, params);
+    return text !== key && readable(text) ? text : '';
+  }
+  function invalidResponseMessage() {
+    return providerText('audit.invalidResponse') || (chinese() ? '服务返回的数据无效。' : 'The service returned an invalid response.');
+  }
+  function providerSaveFailure(detail) {
+    const error = readable(detail) ? detail : invalidResponseMessage();
+    showToast(providerText('toast.saveFailed', { error }) || (chinese() ? '保存失败：' : 'Save failed: ') + error, 6000);
+  }
+  function recoveryFailureMessage() {
+    const error = chinese() ? '未能确认草稿保存成功' : 'Could not confirm that the draft was retained';
+    return providerText('storage.recoveryFailed', { error }) || (chinese()
+      ? '无法确认草稿已保留。请保持文档打开后重试。'
+      : 'Draft retention could not be confirmed. Keep this document open and retry.');
+  }
+  function providerRejectionMessage(code) {
+    const words = {
+      provider_save_cross_volume_unsupported: [
+        '原件位于其他存储卷，当前无法安全保存回原处。修改和审阅已保留，可另存副本。',
+        'The original is on a different storage volume and cannot be safely saved in place. Draft and review are retained; export a copy.'
+      ],
+      provider_save_resources_unsupported: [
+        '当前原件、草稿或审阅历史包含图片等资源，暂不支持安全写回。修改和审阅已保留，请保持文档打开，也可另存草稿副本。',
+        'The original, draft or review history contains resources that this save flow cannot safely write back. Draft and review are retained; keep the document open or export a draft copy.'
+      ]
+    };
+    const fallback = words[code];
+    return fallback ? providerText('error.' + code) || fallback[chinese() ? 0 : 1] : '';
+  }
+  function providerErrorDetail(result) {
+    const code = result?.error_code;
+    const specific = providerRejectionMessage(code);
+    if (specific) return specific;
+    // Reuse the established code aliases, without reflecting server paths or
+    // arbitrary error text into the UI. A template still needing parameters
+    // is not a complete user message.
+    const message = typeof apiMessage === 'function' ? apiMessage({ error_code: code }, 'audit.invalidResponse') : providerText('error.' + code);
+    return readable(message) ? message : invalidResponseMessage();
+  }
+  async function refreshProviderBookmark(snapshot, result, scope) {
+    let pin;
+    try {
+      const native = window.webkit?.messageHandlers?.readmdDocumentAccess;
+      if (!providerSaveReceipt(snapshot, result) || typeof native?.postMessage !== 'function') return false;
+      if (!scope) {
+        if (!window.ReadMDDocumentAccess?.acquire) return false;
+        pin = await window.ReadMDDocumentAccess.acquire(snapshot.path);
+      }
+      if ((scope || pin)?.path !== snapshot.path) return false;
+      // The native side independently verifies this completed operation and
+      // the current file identity. A path alone cannot create an authorization.
+      const outcome = await native.postMessage({ action: 'refresh_after_save', path: snapshot.path,
+        document_id: snapshot.review_session.document_id, operation_id: snapshot.provider_operation_id });
+      return outcome?.refreshed === true && (outcome.reselect_required === undefined || outcome.reselect_required === false);
+    } catch (_) { return false; }
+    finally {
+      try { await pin?.release(); } catch (_) { /* Bookmark maintenance cannot invalidate a completed save. */ }
+    }
+  }
+  function bookmarkReselectNotice() {
+    showToast(chinese() ? '原件已保存，下次打开时需重新选择原文件。'
+      : 'The original was saved. Select the original file again next time you open it.', 8000);
+  }
+  function providerAbortedReceipt(snapshot, result) {
+    const receipt = result?.provider_save;
+    return Boolean(result?.ok === false && result.saved === false && result.error_code === 'provider_save_aborted' &&
+      result.document_id === snapshot.review_session?.document_id && result.review?.document_id === result.document_id &&
+      receipt?.operation_id === snapshot.provider_operation_id && receipt.phase === 'aborted' &&
+      receipt.retained === true && receipt.can_retry_write === false && receipt.verified === false);
+  }
+  function preparedProviderStatus(marker, result) {
+    const receipt = result?.provider_save;
+    return Boolean(result?.ok === false && result.saved === false && result.error_code === 'provider_save_recovery_pending' &&
+      result.document_id === marker.document_id && receipt?.operation_id === marker.operation_id && receipt.phase === 'prepared' &&
+      receipt.retained === true && receipt.can_retry_write === false && receipt.verified === false);
+  }
+  async function providerSaveQuery(marker, action = 'provider_save_status') {
+    const response = await apiFetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action,
+        document_id: marker.document_id, operation_id: marker.operation_id }) });
+    const result = await response.json();
+    if (!result || typeof result !== 'object') throw new Error(window.i18n.t('audit.invalidResponse'));
+    return result;
+  }
+  function restoredProviderSnapshot(tab, marker) {
+    const review = window.ReadMDReview.snapshot(tab);
+    if (!review || review.document_id !== marker.document_id) return null;
+    return { tab, id: tab.id, started: Date.now(), path: tab.path, content: review.content, original: tab.original,
+      name: tab.name, encoding: tab.encoding || review.encoding || 'utf-8', mtime: tab.mtime,
+      revision: tab.revision, assets: tab.webAssets || [], recoveryKey: tab.recoveryKey,
+      review_session: { document_id: review.document_id, generation: review.generation, review_revision: review.review_revision },
+      provider_operation_id: marker.operation_id, providerRestored: true };
+  }
+  async function applyProviderSaveResult(snapshot, result, options = {}, scope) {
+    const marker = window.ReadMDReview.providerSave(snapshot.tab);
+    if (!marker || marker.operation_id !== snapshot.provider_operation_id || marker.document_id !== snapshot.review_session?.document_id ||
+        !state.tabs.includes(snapshot.tab) || snapshot.tab.path !== snapshot.path) return false;
+    // Any server marker is evidence of a durable record. Even a later missing
+    // status cannot revive the earlier rejection's permission to release it.
+    if (result?.provider_save) snapshot.providerPrepublicationRejected = false;
+    if (providerSaveReceipt(snapshot, result)) {
+      const refreshed = await refreshProviderBookmark(snapshot, result, scope);
+      // Bookmark I/O can outlive the visible tab. It cannot retarget a later
+      // document or use that document's editor state as a save acknowledgement.
+      const current = window.ReadMDReview.providerSave(snapshot.tab);
+      if (!state.tabs.includes(snapshot.tab) || snapshot.tab.path !== snapshot.path ||
+          current?.operation_id !== snapshot.provider_operation_id || current.document_id !== snapshot.review_session.document_id) return false;
+      // After restart, only the backend's final receipt supplies the exact EOL
+      // source. The current draft remains separate and can contain newer input.
+      if (snapshot.providerRestored) snapshot.content = result.saved_content;
+      const committed = await commitDocumentSave(snapshot, snapshot.path, result, options);
+      window.ReadMDReview.finishProviderSave(snapshot.tab, snapshot.provider_operation_id);
+      providerDocumentSaves.delete(snapshot.tab);
+      if (!refreshed) bookmarkReselectNotice();
+      return committed;
+    }
+    if (providerAbortedReceipt(snapshot, result) && window.ReadMDReview.providerAborted(snapshot.tab, snapshot.provider_operation_id, result.review)) {
+      providerDocumentSaves.delete(snapshot.tab);
+      showToast(chinese() ? '尚未发布的保存已结束；原件未写入，草稿和审阅已保留，可继续编辑或另存副本。'
+        : 'The unpublished save was ended without writing the original. Draft and review are retained; continue editing or export a copy.', 8000);
+      return false;
+    }
+    if (result?.error_code === 'provider_save_not_found' && !result.provider_save && snapshot.providerPrepublicationRejected) {
+      // A completed, explicit write-before-publication rejection plus no record
+      // can end an attempt. Not-found alone cannot rule out a still-running POST.
+      window.ReadMDReview.finishProviderSave(snapshot.tab, snapshot.provider_operation_id);
+      providerDocumentSaves.delete(snapshot.tab);
+      providerSaveFailure(snapshot.providerPrepublicationMessage || providerRejectionMessage(snapshot.providerPrepublicationCode));
+      return false;
+    }
+    const returned = result?.provider_save;
+    window.ReadMDReview.retainProviderSave(snapshot.tab, snapshot.provider_operation_id,
+      returned?.operation_id === snapshot.provider_operation_id && returned.phase !== 'complete' ? returned : undefined);
+    providerSaveNotice(); return false;
+  }
+  async function resumeProviderDocumentSave(tab, options = {}) {
+    const marker = window.ReadMDReview?.providerSave(tab);
+    if (!marker || !state.tabs.includes(tab)) return false;
+    const held = providerDocumentSaves.get(tab);
+    if (held?.inFlight) return false;
+    if (held?.checking) return held.checking;
+    const snapshot = held?.snapshot || restoredProviderSnapshot(tab, marker);
+    if (!snapshot) return false;
+    const attempt = held || { snapshot }; providerDocumentSaves.set(tab, attempt);
+    const work = (async () => {
+      let access;
+      window.ReadMDReview.providerChecking(tab, true);
+      try {
+        if (!window.ReadMDRecovery || await window.ReadMDRecovery.flush() !== true) throw new Error(recoveryFailureMessage());
+        let result = await providerSaveQuery(marker);
+        if (['complete', 'aborted'].includes(result?.provider_save?.phase) || result?.error_code === 'provider_save_not_found') return await applyProviderSaveResult(snapshot, result, options, access);
+        if (options.reconcile) {
+          if (preparedProviderStatus(marker, result)) {
+            // This explicit verification may end an existing Prepared intent.
+            // CAS decides any race with publication. A lost abort response can
+            // only be recovered by querying this same operation's tombstone.
+            try { result = await providerSaveQuery(marker, 'provider_save_abort_prepared'); }
+            catch (_) { result = await providerSaveQuery(marker); }
+            return await applyProviderSaveResult(snapshot, result, options, access);
+          }
+          if (!window.webkit?.messageHandlers?.readmdDocumentAccess || !window.ReadMDDocumentAccess?.acquire) throw new Error(window.i18n.t('audit.invalidResponse'));
+          access = await window.ReadMDDocumentAccess.acquire(snapshot.path);
+          if (access.path !== snapshot.path) throw new Error(window.i18n.t('audit.invalidResponse'));
+          result = await providerSaveQuery(marker, 'provider_save_reconcile');
+        }
+        return await applyProviderSaveResult(snapshot, result, options, access);
+      } catch (_) {
+        window.ReadMDReview.retainProviderSave(tab, marker.operation_id); providerSaveNotice(); return false;
+      } finally {
+        await access?.release(); window.ReadMDReview.providerChecking(tab, false);
+      }
+    })();
+    attempt.checking = work;
+    try { return await work; } finally { if (attempt.checking === work) attempt.checking = null; }
+  }
+
+  async function saveIosOriginalSnapshot(snapshot, options) {
+    let access, attempt, registered = false;
+    try {
+      if (!snapshot.review_session?.document_id || !window.ReadMDDocumentAccess?.acquire || !window.ReadMDRecovery) throw new Error(window.i18n.t('audit.invalidResponse'));
+      if (await window.ReadMDRecovery.flush() !== true) throw new Error(recoveryFailureMessage());
+      access = await window.ReadMDDocumentAccess.acquire(snapshot.path);
+      if (access.path !== snapshot.path || !state.tabs.includes(snapshot.tab) || snapshot.tab.path !== snapshot.path) throw new Error(window.i18n.t('audit.invalidResponse'));
+      snapshot.provider_operation_id = 'provider-' + window.crypto.randomUUID();
+      const marker = window.ReadMDReview.beginProviderSave(snapshot.tab, snapshot.provider_operation_id, snapshot.review_session);
+      if (!marker || marker.document_id !== snapshot.review_session.document_id) throw new Error(window.i18n.t('audit.invalidResponse'));
+      registered = true; attempt = { snapshot, inFlight: true }; providerDocumentSaves.set(snapshot.tab, attempt);
+      let result;
+      try {
+        const response = await apiFetch('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: snapshot.path, content: snapshot.content, encoding: snapshot.encoding,
+            expected_mtime: snapshot.mtime, expected_revision: snapshot.revision || null, assets: snapshot.assets,
+            review_session: snapshot.review_session, provider_operation_id: snapshot.provider_operation_id }) });
+        result = await response.json();
+      } catch (_) { /* A lost response only permits a query for this same ID. */ }
+      if (providerSaveReceipt(snapshot, result)) return await applyProviderSaveResult(snapshot, result, options, access);
+      // A completed error response without a record is only a candidate for
+      // release after a same-ID not-found query. Conflict codes can also occur
+      // after prepare: the server then returns a durable marker, not this bare
+      // rejection. Transport/storage failures alone never authorize release.
+      snapshot.providerPrepublicationRejected = result?.ok === false && !result.provider_save &&
+        rejectionCandidates.has(result.error_code);
+      snapshot.providerPrepublicationCode = snapshot.providerPrepublicationRejected ? result.error_code : null;
+      snapshot.providerPrepublicationMessage = snapshot.providerPrepublicationRejected ? providerErrorDetail(result) : null;
+      window.ReadMDReview.retainProviderSave(snapshot.tab, snapshot.provider_operation_id,
+        result?.provider_save?.operation_id === snapshot.provider_operation_id && result.provider_save.phase !== 'complete' ? result.provider_save : undefined);
+      try {
+        const status = await providerSaveQuery(marker);
+        const saved = await applyProviderSaveResult(snapshot, status, options, access);
+        return saved;
+      } catch (_) { providerSaveNotice(); return false; }
+    } catch (error) {
+      if (registered) { window.ReadMDReview.retainProviderSave(snapshot.tab, snapshot.provider_operation_id); providerSaveNotice(); }
+      else providerSaveFailure(error.message);
+      return false;
+    } finally { if (attempt) attempt.inFlight = false; await access?.release(); }
+  }
+
+  async function saveNativeCopySnapshot(snapshot, options) {
+    if (snapshot.tab?.mode === 'office-preview') return false;
+    const prepared = snapshot.reviewPrepared === true;
+    const frozen = { ...snapshot, dir: snapshot.dir ?? snapshot.tab?.dir ?? '',
+      assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(asset => ({ ...asset })) : [] };
+    const head = window.ReadMDReview?.snapshot?.(snapshot.tab) || snapshot.tab?._recoveryReview;
+    const review = head ? { document_id: head.document_id, generation: head.generation,
+      review_revision: head.review_revision, revision: head.revision } : null;
+    try {
+      if (typeof window.ReadMDNativeSaveDocument !== 'function') throw new Error(window.i18n.t('audit.invalidResponse'));
+      if (frozen.assets.length) {
+        const asset = frozen.assets[0];
+        const name = String(asset?.reference || asset?.path || '…').split(/[\\/]/).pop();
+        throw new Error(window.i18n.t('warn.asset_copy_failed', { name }));
+      }
+      // A copy owns no original-file reservation or write grant. Even when
+      // review edit/flush is blocked by an external inode replacement, retain
+      // this exact body and its acknowledged watermark before opening Files.
+      if (!window.ReadMDRecovery?.preserveNativeCopy || await window.ReadMDRecovery.preserveNativeCopy(frozen, review) !== true) throw new Error(recoveryFailureMessage());
+      const suggested = String(frozen.name || 'document.md').replace(/[\\/]/g, '_');
+      const blob = new Blob([frozen.content], { type: 'text/markdown;charset=utf-8' });
+      const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
+      if (!outcome || outcome.canceled) return false;
+      if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));
+      showToast(window.i18n.t('toast.exportSuccess') + ' · ' + window.i18n.t('storage.draftKept'));
+      // A native copy receipt never changes the original identity, review,
+      // dirty state or recovery snapshot, including when exit was requested.
+      return !options.exitAfterSave;
+    } catch (error) { providerSaveFailure(error.message); return false; }
+    finally { if (prepared) window.ReadMDReview?.finishSave(snapshot.tab); }
+  }
+
+  let installed = false;
+  function install() {
+    if (installed) return;
+    installed = true;
+    const originalSave = saveEditOnce, originalCommit = commitDocumentSave, originalSaveAs = saveAsSnapshot;
+    saveEditOnce = async function (options = {}) {
+      const tab = getActiveTab();
+      if (window.ReadMDReview?.providerSave(tab)) return resumeProviderDocumentSave(tab, { ...options, reconcile: true });
+      if (!isIosOriginalSave({ tab, path: tab?.path || state.file })) return originalSave.call(this, options);
+      const reviewSession = window.ReadMDReview ? await ReadMDReview.prepareSave(tab) : null;
+      if (reviewSession === false) return false;
+      if (getActiveTab() !== tab || !state.editing) { window.ReadMDReview?.finishSave(tab); return false; }
+      const snapshot = documentSaveSnapshot();
+      snapshot.review_session = reviewSession; snapshot.reviewPrepared = true;
+      try { return await saveIosOriginalSnapshot(snapshot, options); }
+      finally { window.ReadMDReview?.finishSave(tab); }
+    };
+    commitDocumentSave = function (snapshot, path, result, options) {
+      if (snapshot.provider_operation_id && !providerSaveReceipt(snapshot, result)) return Promise.resolve(false);
+      return originalCommit.call(this, snapshot, path, result, options);
+    };
+    saveAsSnapshot = async function (snapshot, options = {}) {
+      if (!hasPy && (window.READMD_MOBILE || typeof window.ReadMDNativeSaveDocument === 'function')) return saveNativeCopySnapshot(snapshot, options);
+      return originalSaveAs.call(this, snapshot, options);
+    };
+  }
+  return { install, resume: resumeProviderDocumentSave };
+})();
+window.ReadMDProviderSave.install();
 
 ;
 'use strict';
@@ -26202,6 +26637,35 @@ window.ReadMDDiagramRepair = (() => {
     snapshot.context.review = review;
     return Boolean(await record(snapshot, 'checkpoint', 'review_recovery_conflict'));
   }
+  async function preserveNativeCopy(snapshot, review) {
+    const tab = snapshot?.tab;
+    if (!tab || typeof snapshot.content !== 'string' || typeof snapshot.recoveryKey !== 'string' || !snapshot.recoveryKey) return false;
+    let mark;
+    if (review != null) {
+      if (typeof review.document_id !== 'string' || !review.document_id || !Number.isSafeInteger(review.generation) ||
+          review.generation < 0 || !Number.isSafeInteger(review.review_revision) || review.review_revision < 0 ||
+          typeof review.revision !== 'string' || !review.revision) return false;
+      mark = { document_id: review.document_id, generation: review.generation, review_revision: review.review_revision, revision: review.revision };
+    }
+    // Keep the exact export body as its own checkpoint. It must not replace
+    // an autosaved draft that can already contain input made after the click.
+    const frozen = { tab, key: snapshot.recoveryKey, path: snapshot.path || '', name: snapshot.name || 'document.md',
+      content: snapshot.content, context: { dir: snapshot.dir || '', assets: snapshot.assets || [], review: mark } };
+    if (!await record(frozen, 'checkpoint', 'native_export_copy')) return false;
+    const bound = () => state.tabs.includes(tab) && keyFor(tab) === frozen.key && (tab.path || '') === frozen.path &&
+      !tab._restoreUnavailable && !tab._reviewRestorePending;
+    if (bound()) {
+      // This is private recovery I/O, not a flush of the original's review
+      // queue. Keep the latest visible body independently of its old inode.
+      const latest = capture(tab);
+      if (!await record(latest, 'draft', 'native_export_copy')) return false;
+      if (bound()) {
+        tab._recoveryContent = latest.content; tab._recoveryReview = latest.context.review;
+        if (capture(tab).content !== latest.content) schedule();
+      }
+    }
+    return true;
+  }
   async function saved(snapshot, tab) {
     // The queued clear follows earlier autosaves. A newer draft is then queued again.
     try { await enqueue({ op: 'clear_draft', key: snapshot.recoveryKey || keyFor(tab), content: snapshot.content, before: snapshot.started }); }
@@ -26467,7 +26931,7 @@ window.ReadMDDiagramRepair = (() => {
       return true;
     }catch(error){feedback('storage.recoveryFailed',{error:error.message},true);return false;}
   }
-  window.ReadMDRecovery = { init, schedule, flush, checkpoint, preserveReviewDraft, saved, discard, open, createCopy, prepareClose, prepareInstall, sessionDrafts,
+  window.ReadMDRecovery = { init, schedule, flush, checkpoint, preserveReviewDraft, preserveNativeCopy, saved, discard, open, createCopy, prepareClose, prepareInstall, sessionDrafts,
     mathDrafts, saveMathDraft, removeMathDraft, mathKept:()=>feedback('storage.draftKept') };
   window.addEventListener('readmd:language-changed', () => {
     if (lastFeedback) feedback(lastFeedback.key, lastFeedback.params, lastFeedback.failed);

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 mod chat_stream;
+pub(crate) mod provider_write_plan;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SERVER_TAG: &str = "readmd-rust";
@@ -2157,12 +2158,38 @@ fn h_file(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
 #[cfg(target_os = "ios")]
 mod ios_files;
 
-fn with_document_access<T>(_app: &App, _path: &Path, _writing: bool, operation: impl FnOnce() -> ApiResult<T>) -> ApiResult<T> {
+pub(crate) fn with_document_access<T>(_app: &App, _path: &Path, _writing: bool, operation: impl FnOnce() -> ApiResult<T>) -> ApiResult<T> {
     #[cfg(target_os = "ios")]
     if !_path.starts_with(&_app.paths.data_dir) {
         return ios_files::coordinate(_path, _writing, operation);
     }
     operation()
+}
+
+/// Recovery may read the exact previously opened name after its inode changed
+/// at publication. This does not grant a new identity or permit another write.
+pub(crate) fn provider_recovery_path_was_opened(path: &Path) -> bool {
+    save_authorization(&real_key(path)).is_some()
+}
+
+/// Native bookmark renewal trusts only the current app's completed journal and
+/// a fresh coordinated observation. It never accepts a browser receipt, starts
+/// security scope, rewrites a file, or refreshes save authorization.
+pub(crate) fn verify_provider_save_for_native(app: &Arc<App>, document_id: &str, operation: &str, path: &Path) -> bool {
+    let Some(locator) = path.to_str().filter(|_| path.is_absolute()) else { return false; };
+    let Ok(binding) = app.review.completed_provider_save_binding(document_id, operation, locator) else { return false; };
+    if !provider_recovery_path_was_opened(path) { return false; }
+    let checked = with_document_access(app, path, false, || {
+        let _save = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let gate = crate::document_operations::acquire_existing(&app.paths.data_dir, Duration::from_secs(3))
+            .map_err(|_| ApiError::new(409, "provider_save_verification_failed"))?;
+        gate.verify_profile(&app.paths.data_dir).map_err(|_| ApiError::new(409, "provider_save_verification_failed"))?;
+        Ok(matches!(crate::document_operations::observe(path, provider_write_plan::MAX_BYTES as u64),
+            Ok(crate::document_operations::Observation::Regular(file))
+                if file.fingerprint().identity.as_str() == binding.after_identity
+                    && file.fingerprint().revision == binding.target_revision))
+    });
+    matches!(checked, Ok(true))
 }
 
 fn read_document(app: &Arc<App>, req: &Request, raw: &str, path: &Path) -> ApiResult<Response> {
@@ -2583,8 +2610,352 @@ fn h_save(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     // applies the second `unquote()` only to the *query* `p`, never to a body
     // field, so this is the raw typed string.
     let requested = py_abspath(&raw_path);
+    #[cfg(target_os = "ios")]
+    if payload.get("provider_operation_id").is_some() || !requested.starts_with(&app.paths.data_dir) {
+        return save_provider_document(app, &requested, &payload, &text, &enc, expected_mtime,
+            |operation| ios_files::coordinate(&requested, true, operation));
+    }
+    #[cfg(not(target_os = "ios"))]
+    if payload.get("provider_operation_id").is_some() {
+        return Err(ApiError::new(422, "provider_save_platform_unsupported"));
+    }
     with_document_access(app, &requested, true, || save_document_request(app, &requested, &payload, &text, &enc, expected_mtime))
 }
+
+fn provider_plan_error(error: provider_write_plan::PlanError, encoding: &str) -> ApiError {
+    use provider_write_plan::PlanError;
+    match error {
+        PlanError::Encode(error) => {
+            let value = encoding_failure(error, encoding);
+            let code = value["error_code"].as_str().unwrap_or("encoding_unrepresentable");
+            ApiError::new(422, code)
+        }
+        PlanError::Budget => ApiError::new(413, "provider_save_budget"),
+        PlanError::EncodingChanged => ApiError::new(422, "provider_save_encoding_change_unsupported"),
+        PlanError::SourceNotRoundTrippable => ApiError::new(422, "provider_save_encoding_not_lossless"),
+        PlanError::MixedLineEndings => ApiError::new(422, "provider_save_mixed_line_endings_unsupported"),
+        PlanError::MathMigrationRequired => ApiError::new(422, "provider_save_math_migration_unsupported"),
+        PlanError::Migration(code) => crate::review_api::error(code),
+    }
+}
+
+struct ProviderPublication {
+    permit: crate::review::PublicationPermit,
+    after: crate::document_operations::ObservedFile,
+    plan: provider_write_plan::PreparedWrite,
+    path: PathBuf,
+    mtime: f64,
+}
+
+type ProviderCleanupReport = Arc<std::sync::atomic::AtomicBool>;
+
+/// Stage only in the host-supplied app-private data directory. No temporary
+/// file or cleanup operation is placed in the external provider's namespace.
+struct ProviderReplacement {
+    directory: Option<tempfile::TempDir>,
+    file: Option<std::fs::File>,
+    payload: PathBuf,
+    identity: Option<crate::document_operations::FileIdentity>,
+    ownership: Value,
+    cleanup: ProviderCleanupReport,
+}
+impl ProviderReplacement {
+    fn stage(data: &Path, path: &Path, bytes: &[u8], operation: &str, cleanup: ProviderCleanupReport) -> ApiResult<Self> {
+        Self::stage_with_volume_check(data, path, bytes, operation, cleanup, |source, parent, stage| source == stage && parent == stage)
+    }
+    fn stage_with_volume_check(
+        data: &Path, path: &Path, bytes: &[u8], operation: &str, cleanup: ProviderCleanupReport,
+        same_volume: impl FnOnce(u64, u64, u64) -> bool,
+    ) -> ApiResult<Self> {
+        let unavailable = || ApiError::new(422, "provider_save_atomic_replace_unavailable");
+        let parent = path.parent().ok_or_else(unavailable)?;
+        if !Self::parent_accessible(parent) { return Err(unavailable()); }
+        let data = paths::canonicalize_or_clean(data);
+        let directory = tempfile::Builder::new().prefix(".readmd-provider-stage-").disable_cleanup(true)
+            .tempdir_in(&data).map_err(|_| unavailable())?;
+        let payload = directory.path().join("payload");
+        let mut replacement = Self { directory: Some(directory), file: None, payload, identity: None,
+            ownership: json!({"schema":1,"kind":"readmd_private_provider_stage","operation_id":operation}), cleanup };
+        let directory = replacement.directory.as_ref().expect("owned private staging directory").path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).map_err(|_| unavailable())?;
+        }
+        let directory_identity = crate::document_operations::directory_identity(directory).map_err(|_| unavailable())?;
+        replacement.ownership["directory_identity"] = json!(directory_identity.as_str());
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        replacement.file = Some(options.open(&replacement.payload).map_err(|_| unavailable())?);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let source = std::fs::metadata(path).map_err(|_| unavailable())?;
+            let parent = std::fs::metadata(parent).map_err(|_| unavailable())?;
+            let stage = replacement.file.as_ref().expect("owned private payload").metadata().map_err(|_| unavailable())?;
+            if !same_volume(source.dev(), parent.dev(), stage.dev()) {
+                return Err(ApiError::new(422, "provider_save_cross_volume_unsupported"));
+            }
+        }
+        #[cfg(not(unix))]
+        { let _ = same_volume; return Err(unavailable()); }
+        let observed = match crate::document_operations::observe(&replacement.payload, provider_write_plan::MAX_BYTES as u64) {
+            Ok(crate::document_operations::Observation::Regular(file)) => file,
+            _ => return Err(unavailable()),
+        };
+        if !replacement.handle_matches_path() { return Err(unavailable()); }
+        replacement.identity = Some(observed.fingerprint().identity.clone());
+        replacement.ownership["payload_identity"] = json!(observed.fingerprint().identity.as_str());
+        {
+            use sha2::Digest;
+            replacement.ownership["target_revision"] = json!(format!("{:x}", sha2::Sha256::digest(bytes)));
+        }
+        // Persist ownership before any draft bytes. This is a cleanup record,
+        // never publication authority; the review database remains the journal.
+        replacement.write_ownership(false).map_err(|_| unavailable())?;
+        let file = replacement.file.as_mut().expect("owned private payload");
+        file.write_all(bytes).map_err(|_| unavailable())?;
+        file.set_permissions(std::fs::metadata(path).map_err(|_| unavailable())?.permissions()).map_err(|_| unavailable())?;
+        file.sync_all().map_err(|_| unavailable())?;
+        replacement.verify(bytes)?;
+        Ok(replacement)
+    }
+    fn parent_accessible(parent: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let Ok(path) = std::ffi::CString::new(parent.as_os_str().as_bytes()) else { return false; };
+            // A prerequisite check only. It is not a promise that a provider
+            // will accept rename; any actual failure remains PublicationUnknown.
+            unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::W_OK | libc::X_OK) == 0 }
+        }
+        #[cfg(not(unix))]
+        { let _ = parent; false }
+    }
+    fn handle_matches_path(&self) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Some(file) = &self.file else { return false; };
+            let (Ok(open), Ok(named)) = (file.metadata(), std::fs::symlink_metadata(&self.payload)) else { return false; };
+            open.is_file() && named.is_file() && !named.file_type().is_symlink()
+                && open.dev() == named.dev() && open.ino() == named.ino() && open.nlink() == 1 && named.nlink() == 1
+        }
+        // The production caller is iOS. Other platforms need their own
+        // checked replacement primitive before enabling this file adapter.
+        #[cfg(not(unix))]
+        { false }
+    }
+    fn write_ownership(&self, cleanup_pending: bool) -> std::io::Result<()> {
+        let directory = self.directory.as_ref().ok_or_else(|| std::io::Error::other("missing staging directory"))?;
+        let mut record = self.ownership.clone(); record["cleanup_pending"] = json!(cleanup_pending);
+        let mut options = std::fs::OpenOptions::new(); options.write(true).create_new(true);
+        #[cfg(unix)]
+        { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut manifest = options.open(directory.path().join("ownership.json"))?;
+        manifest.write_all(&serde_json::to_vec(&record).map_err(std::io::Error::other)?)?;
+        manifest.sync_all()
+    }
+    fn verify(&self, bytes: &[u8]) -> ApiResult<()> {
+        let conflict = || ApiError::new(409, "provider_save_atomic_replace_conflict");
+        if !self.handle_matches_path() { return Err(conflict()); }
+        let observed = crate::document_operations::observe(&self.payload, provider_write_plan::MAX_BYTES as u64).map_err(|_| conflict())?;
+        if !matches!(observed, crate::document_operations::Observation::Regular(ref file) if Some(&file.fingerprint().identity) == self.identity.as_ref() && file.bytes() == bytes)
+            || !self.handle_matches_path()
+        { return Err(conflict()); }
+        Ok(())
+    }
+    fn publish(self, path: &Path, permit: &crate::review::PublicationPermit) -> ApiResult<()> {
+        // Validate the staged bytes against the journal-owned frozen payload.
+        // There is no migration, encoding, fallback, or second writer here.
+        self.verify(permit.bytes())?;
+        std::fs::rename(&self.payload, path).map_err(|_| ApiError::new(409, "provider_save_recovery_pending"))
+    }
+}
+impl Drop for ProviderReplacement {
+    fn drop(&mut self) {
+        self.file.take();
+        let Some(directory) = self.directory.as_ref() else { return; };
+        let remove_owned = |path: &Path| match std::fs::remove_file(path) {
+            Ok(()) => Ok(()), Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(error) => Err(error),
+        };
+        // These names exist only inside this request's non-exported 0700
+        // directory in the iOS app container. We never check-then-unlink a name
+        // in the external provider. Unexpected private entries are retained.
+        if remove_owned(&self.payload).is_err() {
+            self.cleanup.store(true, Ordering::Release); return;
+        }
+        let manifest = directory.path().join("ownership.json");
+        if remove_owned(&manifest).is_err() {
+            self.cleanup.store(true, Ordering::Release); return;
+        }
+        if std::fs::remove_dir(directory.path()).is_err() {
+            self.cleanup.store(true, Ordering::Release);
+            let _ = self.write_ownership(true);
+        }
+    }
+}
+
+fn provider_request_identity(payload: &Value) -> ApiResult<(&str, &str)> {
+    let operation = payload["provider_operation_id"].as_str()
+        .filter(|value| !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_')))
+        .ok_or_else(|| ApiError::bad_request("provider_save_operation_id_required"))?;
+    let document = payload["review_session"]["document_id"].as_str()
+        .filter(|value| !value.is_empty() && value.len() <= 128)
+        .ok_or_else(|| ApiError::bad_request("provider_save_review_required"))?;
+    Ok((document, operation))
+}
+
+fn provider_status_response(value: Value) -> ApiResult<Response> {
+    let status = if value["ok"] == true && value["saved"] == true { 200 } else { 409 };
+    ok_json_status(status, value)
+}
+
+fn provider_cleanup_note(value: &mut Value, cleanup: &ProviderCleanupReport) {
+    if cleanup.load(Ordering::Acquire) {
+        value["provider_staging"] = json!({"cleanup_pending":true,"retained":true});
+    }
+}
+
+/// The outer coordinator must return normally before a receipt can be minted.
+/// Tests inject a synchronous coordinator; the production iOS route above uses
+/// NSFileCoordinator and keeps native security scope pinned in the host.
+fn save_provider_document(
+    app: &Arc<App>, requested: &Path, payload: &Value, text: &str, encoding: &str, expected_mtime: Option<f64>,
+    coordinate: impl FnOnce(&mut dyn FnMut() -> ApiResult<ProviderPublication>) -> ApiResult<ProviderPublication>,
+) -> ApiResult<Response> {
+    save_provider_document_using(app, requested, payload, text, encoding, expected_mtime, coordinate,
+        |replacement, path, permit| replacement.publish(path, permit))
+}
+
+fn save_provider_document_using(
+    app: &Arc<App>, requested: &Path, payload: &Value, text: &str, encoding: &str, expected_mtime: Option<f64>,
+    coordinate: impl FnOnce(&mut dyn FnMut() -> ApiResult<ProviderPublication>) -> ApiResult<ProviderPublication>,
+    writer: impl FnOnce(ProviderReplacement, &Path, &crate::review::PublicationPermit) -> ApiResult<()>,
+) -> ApiResult<Response> {
+    let (document_id, operation_id) = provider_request_identity(payload)?;
+    let cleanup = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // A repeated HTTP request is a status lookup, including Prepared. Never
+    // infer that an unacknowledged request is safe to publish a second time.
+    match app.review.provider_save_status(document_id, operation_id) {
+        Ok(value) => {
+            let binding = app.review.provider_save_binding(document_id, operation_id).map_err(crate::review_api::error)?;
+            if binding.provider_kind != "ios_file_provider" || Path::new(&binding.provider_locator) != paths::canonicalize_or_clean(requested) {
+                return Err(ApiError::new(409, "provider_save_operation_conflict"));
+            }
+            if value["ok"] == true && (crate::review_api::normalize(text) != value["review"]["content"]
+                || payload["review_session"]["generation"] != value["review"]["generation"]
+                || payload["review_session"]["review_revision"] != value["review"]["review_revision"]
+                || crate::text_encoding::canonical_name(encoding) != value["encoding"].as_str())
+            { return Err(ApiError::new(409, "provider_save_operation_conflict")); }
+            return provider_status_response(value);
+        }
+        Err("provider_save_not_found") => (),
+        Err(code) => return Err(crate::review_api::error(code)),
+    }
+    let mut called = false;
+    let mut writer = Some(writer);
+    let mut publish = || {
+        if called { return Err(ApiError::new(409, "provider_save_recovery_pending")); }
+        called = true;
+        publish_provider_document(app, requested, payload, text, encoding, expected_mtime, cleanup.clone(),
+            writer.take().ok_or_else(|| ApiError::new(409, "provider_save_recovery_pending"))?)
+    };
+    let publication = match coordinate(&mut publish) {
+        Ok(value) => value,
+        Err(error) => return match app.review.provider_save_status(document_id, operation_id) {
+            Ok(mut value) => { provider_cleanup_note(&mut value, &cleanup); provider_status_response(value) },
+            Err("provider_save_not_found") => Err(if cleanup.load(Ordering::Acquire) {
+                error.noted_json("provider_staging", json!({"cleanup_pending":true,"retained":true}))
+            } else { error }),
+            Err(code) => Err(crate::review_api::error(code)),
+        },
+    };
+    let ProviderPublication { permit, after, plan, path, mtime } = publication;
+    let verified = permit.verify_after_coordinator(&path.to_string_lossy(), after.fingerprint().identity.as_str(), after.bytes());
+    if let Ok(receipt) = verified {
+        // On any persistence failure the operation remains protected. A final
+        // status read may discover a completion whose response was interrupted.
+        let _ = app.review.finish_provider_save(receipt);
+    }
+    let mut status = app.review.provider_save_status(document_id, operation_id).map_err(crate::review_api::error)?;
+    provider_cleanup_note(&mut status, &cleanup);
+    if status["ok"] != true || status["saved"] != true { return provider_status_response(status); }
+    // Use the identity observed after atomic replacement, never the old inode.
+    remember_authorized_save_verified(&path, after.fingerprint().identity.clone(), document_revision(plan.saved_source()));
+    status["path"] = json!(path.to_string_lossy());
+    status["mtime"] = json!(mtime);
+    status["backup"] = Value::Null;
+    status["encoding"] = json!(plan.encoding());
+    status["revision"] = json!(document_revision(plan.saved_source()));
+    status["saved_content"] = json!(plan.saved_source());
+    status["review_edit_steps"] = json!([]);
+    provider_status_response(status)
+}
+
+fn publish_provider_document(
+    app: &Arc<App>, requested: &Path, payload: &Value, text: &str, encoding: &str, expected_mtime: Option<f64>,
+    cleanup: ProviderCleanupReport,
+    writer: impl FnOnce(ProviderReplacement, &Path, &crate::review::PublicationPermit) -> ApiResult<()>,
+) -> ApiResult<ProviderPublication> {
+    let (document_id, operation_id) = provider_request_identity(payload)?;
+    let _save = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gate = crate::document_operations::acquire(&app.paths.data_dir, Duration::from_secs(3))
+        .map_err(|e| crate::review_api::error(e.code()))?;
+    // Another participating request may have prepared while this one waited.
+    match app.review.provider_save_status(document_id, operation_id) {
+        Ok(_) => return Err(ApiError::new(409, "provider_save_recovery_pending")),
+        Err("provider_save_not_found") => (),
+        Err(code) => return Err(crate::review_api::error(code)),
+    }
+    let path = paths::canonicalize_or_clean(requested);
+    if path != requested || !matches!(content::ext_of(&path).as_str(), "md" | "markdown" | "mkd" | "txt") {
+        return Err(ApiError::new(422, "provider_save_target_unsupported"));
+    }
+    let authorized = save_authorization(&real_key(&path)).ok_or_else(|| ApiError::forbidden("review_not_authorized"))?;
+    let source = match crate::document_operations::observe(&path, provider_write_plan::MAX_BYTES as u64)
+        .map_err(|e| crate::review_api::error(e.code()))? {
+        crate::document_operations::Observation::Regular(file) => file,
+        _ => return Err(ApiError::new(409, "document_operation_unavailable")),
+    };
+    if source.fingerprint().identity != authorized.identity { return Err(ApiError::new(409, "document_operation_identity_changed")); }
+    let (original, _) = crate::text_encoding::detect_and_decode(source.bytes());
+    if document_revision(&original) != authorized.revision
+        || payload["expected_revision"].as_str().is_some_and(|expected| !expected.is_empty() && expected != document_revision(&original)) {
+        return Err(ApiError::new(409, "document_operation_revision_changed"));
+    }
+    if expected_mtime.is_some_and(|expected| !expected.is_finite() || (content::modified_millis(&path) as f64 / 1000.0 - expected).abs() > 1e-6) {
+        return Err(ApiError::new(409, "document_operation_revision_changed"));
+    }
+    let plan = provider_write_plan::PreparedWrite::new(source.bytes(), text, encoding, content::ext_of(&path) != "txt")
+        .map_err(|error| provider_plan_error(error, encoding))?;
+    if crate::speech::cancelled() { return Err(ApiError::new(409, "cancelled")); }
+    let replacement = ProviderReplacement::stage(&app.paths.data_dir, &path, plan.encoded_bytes(), operation_id, cleanup)?;
+    if crate::speech::cancelled() { return Err(ApiError::new(409, "cancelled")); }
+    crate::review_api::prepare_provider_save(app, payload, &path, &source, &plan, &gate)?;
+    gate.verify_existing(&path, source.fingerprint(), provider_write_plan::MAX_BYTES as u64)
+        .map_err(|e| crate::review_api::error(e.code()))?;
+    replacement.verify(plan.encoded_bytes())?;
+    if crate::speech::cancelled() { return Err(ApiError::new(409, "cancelled")); }
+    let permit = app.review.begin_provider_publication(document_id, operation_id, &path.to_string_lossy(), source.fingerprint().identity.as_str(), plan.source_revision())
+        .map_err(crate::review_api::error)?;
+    // The PublicationUnknown barrier is now durable. Every error below keeps
+    // both byte versions and the original review lineage; no abort or retry.
+    writer(replacement, &path, &permit)?;
+    let after = match crate::document_operations::observe(&path, provider_write_plan::MAX_BYTES as u64) {
+        Ok(crate::document_operations::Observation::Regular(file)) => file,
+        _ => return Err(ApiError::new(409, "provider_save_recovery_pending")),
+    };
+    if after.bytes() != plan.encoded_bytes() { return Err(ApiError::new(409, "provider_save_recovery_pending")); }
+    let mtime = content::modified_millis(&path) as f64 / 1000.0;
+    Ok(ProviderPublication { permit, after, plan, path, mtime })
+}
+
+#[cfg(test)]
+#[path = "server/provider_save_tests.rs"]
+mod provider_save_tests;
 
 fn save_document_request(app: &Arc<App>, requested: &Path, payload: &Value, text: &str, enc: &str, expected_mtime: Option<f64>) -> ApiResult<Response> {
     let _save_guard = crate::document_history::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());

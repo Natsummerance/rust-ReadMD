@@ -4,9 +4,16 @@ import vm from 'node:vm';
 
 const script = fs.readFileSync(new URL('../web/export-bridge.js', import.meta.url), 'utf8');
 const preview = fs.readFileSync(new URL('../../../../assets/js/editor/preview.js', import.meta.url), 'utf8');
-const saveAs = preview.slice(preview.indexOf('async function saveAsSnapshot('), preview.indexOf('// Older callers use this name.'));
+const providerSave = fs.readFileSync(new URL('../../../../assets/js/editor/provider-save.js', import.meta.url), 'utf8');
 let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
+function loadSaveModules(context) {
+  // Match production loading: the platform adapter wraps the shared editor
+  // actions after their full definitions, rather than testing an old fragment.
+  vm.runInContext(preview, context, { filename: 'assets/js/editor/preview.js' });
+  vm.runInContext(providerSave, context, { filename: 'assets/js/editor/provider-save.js' });
+  check(typeof context.window.ReadMDProviderSave?.install === 'function', 'production provider-save adapter is loaded');
+}
 
 function harness(options = {}) {
   const handlers = new Map(), calls = [], chunks = [];
@@ -81,10 +88,13 @@ for (const outcome of ['saved', 'cancel', 'failure', 'invalid']) {
   for (const exitAfterSave of [false, true]) {
     const tab = { mode: 'file', path: '/private/draft.md', isDirty: true, content: 'new draft', review: 'pending' };
     const before = structuredClone(tab); const toasts = [];
-    let flushes = 0, finishes = 0;
+    let retentions = 0, prepares = 0, finishes = 0;
     const context = vm.createContext({ Blob, hasPy: false, navigator: { language: 'zh-CN' }, showToast: text => toasts.push(text),
-      window: { i18n: { t: key => key }, ReadMDRecovery: { flush: async () => { flushes++; } },
-        ReadMDReview: { prepareSave: async () => 'review-token', finishSave: () => { finishes++; } },
+      window: { READMD_MOBILE: true, i18n: { t: key => key }, ReadMDRecovery: { preserveNativeCopy: async (snapshot, review) => {
+        retentions++; check(snapshot.content === tab.content && review.document_id === 'review-token', 'exact body and acknowledged review watermark are retained before picker'); return true;
+      } },
+        ReadMDReview: { providerSave: () => null, snapshot: () => ({ document_id: 'review-token', generation: 1, review_revision: 2, revision: 'review-revision' }),
+          prepareSave: async () => { prepares++; throw Error('original authorization unavailable'); }, finishSave: () => { finishes++; } },
         ReadMDNativeSaveDocument: async (blob, name) => {
           check(blob instanceof Blob && name === 'draft.md', 'shared Save As passes blob and basename');
           if (outcome === 'failure') throw Error('provider failed');
@@ -92,12 +102,12 @@ for (const outcome of ['saved', 'cancel', 'failure', 'invalid']) {
         } },
     });
     context.ReadMDReview = context.window.ReadMDReview;
-    vm.runInContext(saveAs, context);
+    loadSaveModules(context);
     context.snapshot = { tab, content: tab.content, name: 'draft.md' }; context.options = { exitAfterSave };
     const saved = await vm.runInContext('saveAsSnapshot(snapshot, options)', context);
     check(saved === (outcome === 'saved' && !exitAfterSave), 'failure/cancel never permits closing the current draft');
     assert.deepEqual(tab, before); checks++;
-    check(flushes === 1 && finishes === 1, 'recovery remains flushed and review lifetime finishes once');
+    check(retentions === 1 && prepares === 0 && finishes === 0, 'copy retention needs no original-review authorization or foreign reservation release');
     check(outcome !== 'saved' || toasts.some(text => text.includes('toast.exportSuccess') && text.includes('storage.draftKept')), 'success uses translated export and retained-draft keys');
   }
 }
@@ -105,12 +115,12 @@ for (const outcome of ['saved', 'cancel', 'failure', 'invalid']) {
   const tab = { mode: 'file', isDirty: true, content: '![image](staged.png)', webAssets: [{ path: '/private/staged.png', reference: 'staged.png' }] };
   const before = structuredClone(tab), toasts = []; let calls = 0, finishes = 0;
   const context = vm.createContext({ Blob, hasPy: false, showToast: text => toasts.push(text),
-    window: { i18n: { t: key => key }, ReadMDRecovery: { flush: async () => {} },
+    window: { READMD_MOBILE: true, i18n: { t: key => key }, ReadMDRecovery: { flush: async () => true },
       ReadMDReview: { finishSave: () => { finishes++; } },
       ReadMDNativeSaveDocument: async () => { calls++; return { saved: true, exportedCopy: true }; } },
     snapshot: { tab, content: tab.content, name: 'with-resource.md', reviewPrepared: true, assets: tab.webAssets },
   });
-  vm.runInContext(saveAs, context);
+  loadSaveModules(context);
   check(await vm.runInContext('saveAsSnapshot(snapshot)', context) === false, 'resource-bearing Save As fails explicitly');
   check(calls === 0 && finishes === 1, 'incomplete resource export never opens system picker');
   check(toasts.some(text => text.includes('warn.asset_copy_failed')), 'failure identifies the resource-copy boundary');

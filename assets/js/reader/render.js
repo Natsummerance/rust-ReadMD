@@ -6,6 +6,7 @@
 /* ---------------- 打开 / 渲染 ---------------- */
 
 function setFileTitle(name, canRename, fullPath) {
+  window.ReadMDFileCopy?.notice(name && typeof getActiveTab === 'function' ? getActiveTab() : null);
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   const el = $('file-title');
   if (!el) return;
@@ -218,7 +219,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         { assets: d.assets, originPath: d.path, _lifecycleOwner }, _sessionQueued);
       return;
     }
-    const isBrowserCopy = force && browserCopy === null
+    const isBrowserCopy = browserCopy === null
       ? (existingTab ? existingTab.browserCopy === true : false)
       : browserCopy === true;
     const fileFields = {
@@ -231,7 +232,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
       content: d.content,
       original: d.original != null ? d.original : d.content,
       fixed: d.content,
-      title: isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name,
+      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
       fixes: d.fix_details ?? d.fixes ?? [],
       stats: d.stats || {},
       size: d.size,
@@ -307,7 +308,7 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
       } else {
         showToast(_t('toast.opened', { name: d.name }), 4000);
       }
-      const displayTitle = isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name;
+      const displayTitle = fileFields.title;
       document.title = displayTitle + ' - ReadMD';
       setFileTitle(displayTitle, hasPy, d.path);
       addRecent(d.path);
