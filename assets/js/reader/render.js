@@ -3720,6 +3720,13 @@ async function openDocumentPath(path, options = {}) {
 }
 
 async function loadFileDialog() {
+  if (typeof window.ReadMDNativePickDocument === 'function') {
+    try {
+      const selected = await window.ReadMDNativePickDocument();
+      if (selected?.path) await openDocumentPath(selected.path, { browserCopy: selected.browserCopy === true });
+    } catch (error) { showToast(window.i18n.t('audit.openFailed', { error: error.message })); }
+    return;
+  }
   const picker = window.webkit?.messageHandlers?.readmdPickDocument;
   if (picker) {
     let path;

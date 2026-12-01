@@ -5,6 +5,12 @@ use std::os::{
     unix::{ffi::OsStrExt, fs::MetadataExt},
 };
 const DIRECTORY: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+// Android SELinux permits traversal but denies reading some ancestor directories.
+// O_PATH anchors preserve no-follow identity checks without requiring read access.
+#[cfg(target_os = "android")]
+const ANCESTOR: i32 = libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+#[cfg(not(target_os = "android"))]
+const ANCESTOR: i32 = DIRECTORY;
 pub(super) fn valid_leaf(name: &OsStr) -> bool {
     !name.as_bytes().contains(&0) && !name.as_bytes().contains(&b'/')
 }
@@ -35,6 +41,24 @@ fn at(parent: &fs::File, leaf: &OsStr, flags: i32) -> io::Result<fs::File> {
 }
 pub(super) fn info(file: &fs::File) -> io::Result<Info> {
     let metadata = file.metadata()?;
+    #[cfg(target_os = "android")]
+    let birth = {
+        // Rust's Android Metadata::created is unavailable even when the
+        // filesystem exposes birth time. Query the already opened fd directly.
+        let mut value = std::mem::MaybeUninit::<libc::statx>::zeroed();
+        let result = unsafe {
+            libc::syscall(libc::SYS_statx, file.as_raw_fd(), c"".as_ptr(),
+                          libc::AT_EMPTY_PATH | libc::AT_SYMLINK_NOFOLLOW,
+                          libc::STATX_BTIME, value.as_mut_ptr())
+        };
+        if result != 0 { return Err(unsupported()); }
+        let value = unsafe { value.assume_init() };
+        if value.stx_mask & libc::STATX_BTIME == 0 || value.stx_btime.tv_sec < 0 || value.stx_btime.tv_nsec >= 1_000_000_000 {
+            return Err(unsupported());
+        }
+        (value.stx_btime.tv_sec as u128) * 1_000_000_000 + value.stx_btime.tv_nsec as u128
+    };
+    #[cfg(not(target_os = "android"))]
     let birth = metadata
         .created()
         .map_err(|_| unsupported())?
@@ -56,6 +80,21 @@ pub(super) fn info(file: &fs::File) -> io::Result<Info> {
         redirected: metadata.file_type().is_symlink(),
     })
 }
+// A held O_PATH directory descriptor prevents inode reuse while the ancestor
+// chain is revalidated. Some Android system mounts omit birth time entirely.
+fn anchor_identity(file: &fs::File) -> io::Result<FileIdentity> {
+    match info(file) {
+        Ok(value) => Ok(value.identity),
+        #[cfg(target_os = "android")]
+        Err(_) => {
+            let metadata = file.metadata()?;
+            if !metadata.is_dir() || metadata.ino() == 0 { return Err(unsupported()); }
+            Ok(FileIdentity::native("unix", metadata.dev(), metadata.ino() as u128, 0))
+        }
+        #[cfg(not(target_os = "android"))]
+        Err(error) => Err(error),
+    }
+}
 pub(super) struct Directory {
     path: PathBuf,
     anchors: Vec<fs::File>,
@@ -66,21 +105,24 @@ impl Directory {
         if !path.is_absolute() {
             return Err(unsafe_path());
         }
-        let root = opened(unsafe { libc::open(c"/".as_ptr(), DIRECTORY) })?;
+        let root_flags = if path == Path::new("/") { DIRECTORY } else { ANCESTOR };
+        let root = opened(unsafe { libc::open(c"/".as_ptr(), root_flags) })?;
         let mut result = Self {
             path: PathBuf::from("/"),
-            identities: vec![info(&root)?.identity],
+            identities: vec![if root_flags == DIRECTORY { info(&root)?.identity } else { anchor_identity(&root)? }],
             anchors: vec![root],
         };
-        for component in path.components() {
+        let mut components = path.components().peekable();
+        while let Some(component) = components.next() {
             match component {
                 Component::RootDir => (),
                 Component::Normal(leaf) if valid_leaf(leaf) => {
-                    let file = at(result.anchors.last().unwrap(), leaf, DIRECTORY)?;
+                    let flags = if components.peek().is_some() { ANCESTOR } else { DIRECTORY };
+                    let file = at(result.anchors.last().unwrap(), leaf, flags)?;
                     if !file.metadata()?.is_dir() {
                         return Err(unsafe_path());
                     }
-                    result.identities.push(info(&file)?.identity);
+                    result.identities.push(if flags == DIRECTORY { info(&file)?.identity } else { anchor_identity(&file)? });
                     result.anchors.push(file);
                     result.path.push(leaf);
                 }

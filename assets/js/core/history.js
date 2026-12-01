@@ -13,7 +13,7 @@ async function getRecentEntries() {
     const r = await apiFetch('/api/recent/status');
     if (r && r.ok) {
       const data = await r.json();
-      if (data && Array.isArray(data.items)) return data.items.map(it => it.path);
+      if (data && Array.isArray(data.items)) return data.items.map(it => window.READMD_MOBILE && it.absPath ? it.absPath : it.path);
     }
   } catch (e) { /* ignore */ }
   return [];

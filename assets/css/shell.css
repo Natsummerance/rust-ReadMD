@@ -364,6 +364,10 @@ body.shell-single-chrome.zen-mode #document-column { border-block-start: 0; }
     border: 0; border-radius: 0; background: rgb(0 0 0 / 22%); touch-action: manipulation;
   }
   body.shell-single-chrome #window-controls, body.shell-single-chrome .window-resize-edge { display: none; }
+  body.shell-single-chrome :is(.welcome-cta-keys, .welcome-search-keys, .welcome-hint) { display: none; }
+  body.shell-single-chrome .welcome-primary { grid-template-columns: 1fr; }
+  body.shell-single-chrome .welcome-cta.big-btn { justify-content: flex-start; }
+
 }
 body.shell-single-chrome.zen-mode #app-titlebar {
   position: fixed; inset: 0 0 auto; transform: translateY(-100%); transition: transform .22s ease;

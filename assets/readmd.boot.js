@@ -907,6 +907,10 @@ function bindPy() {
   return hasPy;
 }
 
+// The embedded mobile server authenticates this origin before marking it.
+window.READMD_MOBILE = document.querySelector('meta[name="readmd-mobile-host"]')?.content === '1';
+if (window.READMD_MOBILE) window.READMD_ENGINE = 'rust';
+
 const APP_TOKEN = document.querySelector('meta[name="readmd-app-token"]')?.content || null;
 // The local strict-mode API uses the same process token as the app gate.
 // Read the CSP-safe meta bootstrap; an explicit LAN token still takes priority.
@@ -3263,7 +3267,7 @@ async function closeAllTabs() {
     if (closing) await new Promise(resolve => idleWaiters.add(resolve));
     await window.ReadMDRefactor?.whenIdle?.();
   }
-  const nativeCas = () => hasPy && window.READMD_ENGINE === 'rust';
+  const nativeCas = () => window.READMD_ENGINE === 'rust' && (hasPy || window.READMD_MOBILE === true);
   const version = value => value && typeof value.epoch === 'string' && /^[a-f0-9-]{36}$/i.test(value.epoch) &&
     typeof value.generation === 'string' && /^(0|[1-9][0-9]{0,31})$/.test(value.generation)
     ? { epoch: value.epoch, generation: value.generation } : null;
@@ -3752,7 +3756,7 @@ async function getRecentEntries() {
     const r = await apiFetch('/api/recent/status');
     if (r && r.ok) {
       const data = await r.json();
-      if (data && Array.isArray(data.items)) return data.items.map(it => it.path);
+      if (data && Array.isArray(data.items)) return data.items.map(it => window.READMD_MOBILE && it.absPath ? it.absPath : it.path);
     }
   } catch (e) { /* ignore */ }
   return [];
@@ -11839,6 +11843,13 @@ async function openDocumentPath(path, options = {}) {
 }
 
 async function loadFileDialog() {
+  if (typeof window.ReadMDNativePickDocument === 'function') {
+    try {
+      const selected = await window.ReadMDNativePickDocument();
+      if (selected?.path) await openDocumentPath(selected.path, { browserCopy: selected.browserCopy === true });
+    } catch (error) { showToast(window.i18n.t('audit.openFailed', { error: error.message })); }
+    return;
+  }
   const picker = window.webkit?.messageHandlers?.readmdPickDocument;
   if (picker) {
     let path;

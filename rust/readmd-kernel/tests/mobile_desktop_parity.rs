@@ -33,6 +33,7 @@ impl MobileKernel {
         let authorization = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("readmd:{password}")));
         assert!(matches!(ureq::get(&origin).call(), Err(ureq::Error::Status(401, _))));
         let index = ureq::get(&origin).set("Authorization", &authorization).call().unwrap().into_string().unwrap();
+        assert!(index.contains("<meta name=\"readmd-mobile-host\" content=\"1\">"));
         let (_, tail) = index
             .split_once("<meta name=\"readmd-app-token\" content=\"")
             .unwrap();

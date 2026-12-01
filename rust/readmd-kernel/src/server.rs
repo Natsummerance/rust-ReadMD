@@ -561,7 +561,7 @@ fn handle_connection(stream: TcpStream, app: Arc<App>, private_auth: Option<&str
             crate::speech::with_cancel(Arc::new(move||lost.load(Ordering::Acquire)||inherited()),||dispatch_guarded(&app,&req,local_port))
         }else{dispatch_guarded(&app,&req,local_port)};
         if ai_peer.is_some(){drop(ai_peer);let _=writer.set_read_timeout(Some(Duration::from_secs(60)));}
-        let res = match dispatched {
+        let mut res = match dispatched {
             Ok(res) => res,
             Err(res) => {
                 // A handler panicked: its shared state is suspect, so answer and
@@ -570,6 +570,11 @@ fn handle_connection(stream: TcpStream, app: Arc<App>, private_auth: Option<&str
                 res
             }
         };
+        // The private embedded host has durable session storage even without
+        // the desktop bridge. Supply this as CSP-safe metadata before boot.
+        if private_auth.is_some() && req.method == "GET" && req.path == "/" && res.status == 200 {
+            res.body = replace_bytes(&res.body, b"<head>", b"<head><meta name=\"readmd-mobile-host\" content=\"1\">");
+        }
         if write_response(&mut writer, &res, keep_alive, head_only).is_err() {
             break;
         }

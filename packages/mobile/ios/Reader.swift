@@ -16,7 +16,7 @@ private struct KernelSession: Decodable {
     }
 }
 
-final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate {
+final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate, WKDownloadDelegate {
     private var session: KernelSession?
     private var web: WKWebView!
     private let documents = DocumentAccess()
@@ -24,10 +24,14 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private var incoming: [URL] = []
     private var loaded = false
     private var delivering = false
+    private var downloads: [WKDownload: URL] = [:]
+    private var pendingExports: [URL] = []
+    private var exportPicker: UIDocumentPickerViewController?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        cleanAbandonedExports()
         do {
             session = try KernelSession.start()
         } catch {
@@ -54,6 +58,11 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         web.load(URLRequest(url: session.url))
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        showNextExport()
+    }
+
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
@@ -68,6 +77,14 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.shouldPerformDownload {
+            guard action.sourceFrame.isMainFrame, let source = action.sourceFrame.request.url, isReader(source) else {
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.download)
+            return
+        }
         guard let target = action.targetFrame else { decisionHandler(.cancel); return }
         // Keep the privileged main document on the reader route, including on redirects.
         if target.isMainFrame {
@@ -110,14 +127,73 @@ final class Reader: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     }
 
     func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        defer { reply = nil }
+        if picker === exportPicker { finishExportPicker(); return }
+        defer { reply = nil; showNextExport() }
         do { try reply?(urls.first.map { try documents.open($0) }, nil) }
         catch { reply?(nil, error.localizedDescription) }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        if controller === exportPicker { finishExportPicker(); return }
         reply?(nil, nil)
         reply = nil
+        showNextExport()
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ReadMD-Export-" + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let name = URL(fileURLWithPath: suggestedFilename).lastPathComponent
+            let destination = directory.appendingPathComponent(name.isEmpty || name == "." || name == ".." ? "document.md" : name)
+            downloads[download] = destination
+            completionHandler(destination)
+        } catch { completionHandler(nil); show(error) }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let url = downloads.removeValue(forKey: download) else { return }
+        pendingExports.append(url)
+        showNextExport()
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let url = downloads.removeValue(forKey: download) { removeExport(url) }
+        show(error)
+    }
+
+    private func showNextExport() {
+        guard exportPicker == nil, reply == nil, presentedViewController == nil, let url = pendingExports.first else { return }
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        exportPicker = picker
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func finishExportPicker() {
+        exportPicker = nil
+        if !pendingExports.isEmpty { removeExport(pendingExports.removeFirst()) }
+        // UIDocumentPicker dismisses asynchronously after its delegate callback.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.showNextExport() }
+    }
+
+    private func removeExport(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    private func cleanAbandonedExports() {
+        let directory = FileManager.default.temporaryDirectory
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix("ReadMD-Export-"), UUID(uuidString: String(name.dropFirst("ReadMD-Export-".count))) != nil else { continue }
+            try? FileManager.default.removeItem(at: entry)
+        }
     }
 
     func receive(_ urls: [URL]) {

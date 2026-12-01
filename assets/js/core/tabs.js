@@ -1180,7 +1180,7 @@ async function closeAllTabs() {
     if (closing) await new Promise(resolve => idleWaiters.add(resolve));
     await window.ReadMDRefactor?.whenIdle?.();
   }
-  const nativeCas = () => hasPy && window.READMD_ENGINE === 'rust';
+  const nativeCas = () => window.READMD_ENGINE === 'rust' && (hasPy || window.READMD_MOBILE === true);
   const version = value => value && typeof value.epoch === 'string' && /^[a-f0-9-]{36}$/i.test(value.epoch) &&
     typeof value.generation === 'string' && /^(0|[1-9][0-9]{0,31})$/.test(value.generation)
     ? { epoch: value.epoch, generation: value.generation } : null;

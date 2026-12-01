@@ -23,6 +23,10 @@ function bindPy() {
   return hasPy;
 }
 
+// The embedded mobile server authenticates this origin before marking it.
+window.READMD_MOBILE = document.querySelector('meta[name="readmd-mobile-host"]')?.content === '1';
+if (window.READMD_MOBILE) window.READMD_ENGINE = 'rust';
+
 const APP_TOKEN = document.querySelector('meta[name="readmd-app-token"]')?.content || null;
 // The local strict-mode API uses the same process token as the app gate.
 // Read the CSP-safe meta bootstrap; an explicit LAN token still takes priority.
