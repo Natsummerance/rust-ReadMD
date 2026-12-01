@@ -2396,29 +2396,44 @@ async function commitReviewExport(frozen, taskId) {
   return result;
 }
 
-async function exportMobilePdfCopy(frozen, suggestedName, taskId, task, epoch) {
+async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, format) {
   try {
-    const current = () => epoch === exportOpenEpoch && state.export.fmt === 'pdf';
+    const current = () => epoch === exportOpenEpoch && state.export.fmt === format;
     if (!current()) return { ok: false, canceled: true };
-    if (frozen.format !== 'pdf' || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
+    if (!['pdf', 'html'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
     if (typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
-    // This endpoint returns the actual frozen PDF without publishing an output
-    // or accepting review changes. A page-image preview is not a PDF artifact.
-    const response = await apiFetch('/api/export/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }) });
-    const data = await response.json();
-    if (data.canceled === true || data.error_code === 'cancelled') return { ok: false, canceled: true };
-    if (!response.ok || data.ok !== true) throw exportSnapshotFailure(data.error_code || 'export_failed');
+    let data;
+    if (format === 'pdf') {
+      // A page-image preview is not a PDF artifact.
+      const response = await apiFetch('/api/export/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }) });
+      data = await response.json();
+      if (data.canceled === true || data.error_code === 'cancelled') return { ok: false, canceled: true };
+      if (!response.ok || data.ok !== true) throw exportSnapshotFailure(data.error_code || 'export_failed');
+    } else {
+      try { data = await exportSnapshotRequest('artifact', { snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }); }
+      catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
+      if (data.canceled === true) return { ok: false, canceled: true };
+    }
     const limit = 32 * 1024 * 1024;
-    if (data.format !== 'pdf' || data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1 || typeof data.pdf !== 'string'
-        || !data.pdf.length) throw exportSnapshotFailure('export_snapshot_output_unverified');
-    if (data.pdf.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
-    if (data.pdf.length % 4 || /[^A-Za-z0-9+/=]/.test(data.pdf)) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    const encoded = format === 'pdf' ? data.pdf : data.bytes_base64;
+    if (data.format !== format || typeof encoded !== 'string' || !encoded.length
+        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)
+        || format === 'html' && (data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== 'text/html;charset=utf-8'
+          || data.exported_copy !== true || !Number.isSafeInteger(data.size) || !/^[a-f0-9]{64}$/.test(data.sha256 || ''))) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    if (encoded.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
+    if (encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exportSnapshotFailure('export_snapshot_output_unverified');
     let binary;
-    try { binary = atob(data.pdf); } catch (_) { throw exportSnapshotFailure('export_snapshot_output_unverified'); }
+    try { binary = atob(encoded); } catch (_) { throw exportSnapshotFailure('export_snapshot_output_unverified'); }
     if (binary.length > limit) throw exportSnapshotFailure('review_budget');
-    if (!binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
-    const blob = new Blob([Uint8Array.from(binary, value => value.charCodeAt(0))], { type: 'application/pdf' });
+    if (format === 'pdf' && !binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    const bytes = Uint8Array.from(binary, value => value.charCodeAt(0));
+    if (format === 'html') {
+      if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
+      const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
+      if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    }
+    const blob = new Blob([bytes], { type: format === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8' });
     // Keep the current draft durable even if choosing a destination suspends or
     // terminates the app. Exporting a copy never clears this recovery record.
     if (!await window.ReadMDRecovery?.flush()) throw exportSnapshotFailure('review_persistence_failed');
@@ -2427,10 +2442,12 @@ async function exportMobilePdfCopy(frozen, suggestedName, taskId, task, epoch) {
       .replace(/^\.+/, '').trim().slice(0, 175).replace(/[\uD800-\uDBFF]$/, '') || 'document';
     // Rendering has finished; cancellation now belongs to the system picker.
     $('export-cancel')?.classList.add('hidden');
-    const outcome = await window.ReadMDNativeSaveDocument(blob, stem + '.pdf');
+    const outcome = await window.ReadMDNativeSaveDocument(blob, stem + '.' + format);
     if (outcome?.canceled === true) return { ok: false, canceled: true };
     if (outcome?.saved !== true || outcome.exportedCopy !== true) throw exportSnapshotFailure('export_snapshot_output_unverified');
-    return { ok: true, exportedCopy: true, size: blob.size, warns: Array.isArray(data.warnings) ? data.warnings.filter(value => typeof value === 'string') : [] };
+    return { ok: true, exportedCopy: true, size: blob.size,
+      warns: Array.isArray(data.warnings) ? data.warnings.filter(value => typeof value === 'string') : [],
+      warn_items: Array.isArray(data.warn_items) ? data.warn_items.filter(value => value && typeof value.code === 'string') : undefined };
   } finally {
     // No commit intent was sent: releasing these owned inputs cannot accept
     // review changes, update the source file, or discard the editor's draft.
@@ -2471,7 +2488,7 @@ async function runExportOnce(taskId, task = null) {
   if (!validateEpubNumericControls(true)) return false;
   if(window.ReadMDPublication?.lineSpacing.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.tracking.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.baseline.validateExport($('export-opts'),true)===false)return false;
   const fmt = state.export.fmt;
-  const mobilePdfCopy = fmt === 'pdf' && window.READMD_MOBILE === true;
+  const mobileCopy = ['pdf', 'html'].includes(fmt) && window.READMD_MOBILE === true;
   const mobileEpoch = exportOpenEpoch;
   const mobileCurrent = () => mobileEpoch === exportOpenEpoch && state.export.fmt === fmt;
   const layoutFormat = imageExport(fmt) ? 'pdf' : fmt;
@@ -2487,15 +2504,15 @@ async function runExportOnce(taskId, task = null) {
   const originTab = typeof getActiveTab === 'function' ? getActiveTab() : null;
   let frozen = null, legacyIdentity = null;
   try {
-    if (mobilePdfCopy && typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
-    legacyIdentity = mobilePdfCopy ? null : await oversizedUntrackedExport(fmt, originTab, content);
+    if (mobileCopy && typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
+    legacyIdentity = mobileCopy ? null : await oversizedUntrackedExport(fmt, originTab, content);
     if (!legacyIdentity && usesExportSnapshot(fmt, originTab)) {
       // Flush and freeze before confirmation, capability installation, image
       // work or the native chooser. Everything after this uses this identity.
       frozen = await prepareReviewExport(fmt, options, suggestedName, originTab);
       content = frozen.content;
       options = frozen.options;
-      if (!await confirmReviewExport(frozen, !mobilePdfCopy)) return false;
+      if (!await confirmReviewExport(frozen, !mobileCopy)) return false;
     } else if (originTab && window.ReadMDReview) {
       if (!await window.ReadMDReview.flush(originTab)) return false;
       const mark = window.ReadMDReview.snapshot(originTab);
@@ -2538,7 +2555,7 @@ async function runExportOnce(taskId, task = null) {
         await discardPreparedExport(frozen); busy(false); return false;
       }
       await bindSnapshotRuntime(frozen);
-      r = mobilePdfCopy ? await exportMobilePdfCopy(frozen, suggestedName, taskId, task, mobileEpoch) : await commitReviewExport(frozen, taskId);
+      r = mobileCopy ? await exportMobileCopy(frozen, suggestedName, taskId, task, mobileEpoch, fmt) : await commitReviewExport(frozen, taskId);
     } else {
     options=await prepareExportFigures(content,options);
     if (fmt === 'epub') {
@@ -2599,13 +2616,13 @@ async function runExportOnce(taskId, task = null) {
     }
   } catch (e) {
     await discardPreparedExport(frozen);
-    if (mobilePdfCopy && !mobileCurrent()) { busy(false); return false; }
+    if (mobileCopy && !mobileCurrent()) { busy(false); return false; }
     failedResult(apiMessage({ error_code: e.code || 'export_failed' }, 'toast.unknownError'));
     busy(false);
     return;
   }
   busy(false);
-  if (mobilePdfCopy && !mobileCurrent()) {
+  if (mobileCopy && !mobileCurrent()) {
     if (r?.ok && r.exportedCopy) showToast(_t('toast.exportSuccess') + ' · ' + _t('storage.draftKept'));
     return false;
   }

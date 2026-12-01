@@ -3,6 +3,8 @@ use crate::{server::{Request,Response}, ApiError, ApiResult, App};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
 use std::{fs,io::Read,path::{Path,PathBuf},sync::Arc};
+#[path="export_html_fallback.rs"]
+mod export_html_fallback;
 
 fn error(code:&'static str)->ApiError{
     let status=if code.contains("not_authorized"){403}else if code.contains("persistence"){507}
@@ -21,6 +23,7 @@ fn authorized_snapshot(app:&Arc<App>,id:&str)->ApiResult<Value>{
 }
 pub fn handle(app:&Arc<App>,req:&Request)->ApiResult<Response>{
     if req.method!="POST"{return Err(ApiError::new(405,"method_not_allowed"));}
+    if !crate::server::app_token_authorized(app,req){return Err(error("review_not_authorized"));}
     let body=req.json()?;Ok(Response::json(&dispatch(app,&body)?))
 }
 pub(crate) fn dispatch(app:&Arc<App>,body:&Value)->ApiResult<Value>{
@@ -58,11 +61,110 @@ pub(crate) fn dispatch(app:&Arc<App>,body:&Value)->ApiResult<Value>{
         "figures"=>{let id=identifier(body)?;authorized_snapshot(app,id)?;service(app).complete_figures(id,&body["rendered"]).map_err(error)},
         "discard"=>{let id=identifier(body)?;authorized_snapshot(app,id)?;service(app).discard(id).map_err(error)},
         "reconcile"=>{let id=identifier(body)?;authorized_snapshot(app,id)?;let meta=service(app).reconcile(&app.review,id).map_err(error)?;finish_response(app,meta,None)},
+        "artifact"=>artifact(app,body),
         "commit"=>commit(app,body,crate::native_dialogs::run),
         _=>Err(error("review_invalid_request")),
     }
 }
 fn identifier(body:&Value)->ApiResult<&str>{body["snapshot_id"].as_str().filter(|s|!s.is_empty()).ok_or_else(||error("review_invalid_request"))}
+
+// Native copy bridges accept at most 32 MiB. This action produces bytes only:
+// no destination authority, output journal, review acceptance or reconciliation.
+const MAX_COPY_ARTIFACT_BYTES:usize=32*1024*1024;
+fn artifact(app:&Arc<App>,body:&Value)->ApiResult<Value>{
+    artifact_with_renderer(app,body,render_html_artifact)
+}
+fn artifact_with_renderer(app:&Arc<App>,body:&Value,
+    render:impl FnOnce(&Arc<App>,&crate::export_snapshot::Frozen,&Path)->Result<crate::mdexport::ExportResult,String>)->ApiResult<Value>{
+    if body.as_object().is_none_or(|object|object.keys().any(|key|!["action","snapshot_id","task_id"].contains(&key.as_str()))){
+        return Err(error("export_snapshot_invalid_request"));
+    }
+    let id=identifier(body)?;
+    let task=match body.get("task_id"){
+        Some(value)=>value.as_str().filter(|id|crate::cancel::valid_id(id)).ok_or_else(||error("export_snapshot_invalid_request"))?.to_string(),
+        None=>uuid::Uuid::new_v4().to_string(),
+    };
+    let guard=crate::cancel::register(&task).ok_or_else(||error("export_snapshot_invalid_request"))?;
+    let outcome=crate::speech::with_cancel(guard.checker(),||{
+        let meta=authorized_snapshot(app,id)?;
+        if meta["format"]!="html"{return Err(error("unsupported_format"));}
+        if meta["state"]!="prepared"||meta["discarded"]==true{return Err(error("export_snapshot_unavailable"));}
+        if meta["pending_count"].as_u64()!=Some(0){return Err(error("export_snapshot_consent_required"));}
+        if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
+        let store=service(app);let frozen=store.load(id).map_err(error)?;
+        if frozen.review["pending_changes"].as_array().is_none_or(|changes|!changes.is_empty()){
+            return Err(error("export_snapshot_consent_required"));
+        }
+        store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
+        // The legacy writer reports missing/invalid UTF-8 runtimes as warnings.
+        // A transferable artifact must never advertise a blank offline reader.
+        for relative in ["marked.min.js","mathjax/tex-svg.js"]{
+            let bytes=crate::export_snapshot::read_absolute(&frozen.assets_dir.join(relative),16*1024*1024).map_err(error)?;
+            if bytes.is_empty()||std::str::from_utf8(&bytes).is_err(){return Err(error("export_snapshot_resource_changed"));}
+        }
+        if crate::speech::cancelled(){return Err(error("cancelled"));}
+        let work=tempfile::Builder::new().prefix("export-artifact-").tempdir_in(&app.paths.data_dir)
+            .map_err(|_|error("export_snapshot_persistence_failed"))?;
+        let output=work.path().join("document.html");
+        let rendered=match render(app,&frozen,&output){
+            Ok(result)if result.canceled==Some(true)=>return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"})),
+            Ok(result)if result.ok=>result,
+            Ok(_)=>return Err(error("export_snapshot_render_failed")),
+            Err(message)=>{
+                let code=crate::latex_compile::error_body(&message)["error_code"].as_str().unwrap_or("export_snapshot_render_failed").to_string();
+                if code=="cancelled"{return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
+                return Err(ApiError::new(422,code));
+            },
+        };
+        let bytes=crate::export_snapshot::read_absolute(&output,MAX_COPY_ARTIFACT_BYTES).map_err(error)?;
+        if bytes.is_empty()||!bytes.starts_with(b"<!DOCTYPE html>")||std::str::from_utf8(&bytes).is_err(){
+            return Err(error("export_snapshot_render_failed"));
+        }
+        let mut warnings=Vec::new();
+        for warning in rendered.warns.unwrap_or_default(){
+            let item=crate::api_codes::warn_item(&warning);
+            let code=if crate::api_codes::WARN_CODES.contains(&warning.as_str()){warning.as_str()}
+                else{item["code"].as_str().unwrap_or(crate::api_codes::WARN_OTHER)};
+            if [crate::api_codes::WARN_IMAGE_MISSING,crate::api_codes::WARN_IMAGE_REMOTE,
+                crate::api_codes::WARN_IMAGE_UNSUPPORTED,crate::api_codes::WARN_ASSET_COPY_FAILED].contains(&code){
+                return Err(error("export_snapshot_resource_missing"));
+            }
+            // Warning parameters and legacy text can contain private paths.
+            warnings.push(json!({"code":code,"params":{}}));
+        }
+        store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
+        let current=store.load(id).map_err(error)?;
+        if crate::export_preview::snapshot_key(&current)!=crate::export_preview::snapshot_key(&frozen){
+            return Err(error("export_snapshot_resource_changed"));
+        }
+        let current_meta=authorized_snapshot(app,id)?;
+        if current_meta["state"]!="prepared"||current_meta["discarded"]==true{return Err(error("export_snapshot_unavailable"));}
+        // A newer live proposal is neither exported nor accepted. Only this
+        // frozen snapshot's pending set controls copy eligibility.
+        use base64::Engine;
+        Ok(json!({"ok":true,"snapshot_id":id,"format":"html","mime":"text/html;charset=utf-8",
+            "encoding":"base64","size":bytes.len(),"sha256":hash(&bytes),
+            "bytes_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
+            "exported_copy":true,"artifact_only":true,"warn_items":warnings}))
+    });
+    if guard.is_cancelled(){return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
+    outcome
+}
+fn render_html_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path)->Result<crate::mdexport::ExportResult,String>{
+    let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
+        .map_err(|_|"export_snapshot_invalid_request".to_string())?;
+    if resolved.values()!=&frozen.options{return Err("export_snapshot_invalid_request".into());}
+    let mut result=crate::mdexport::export_document_with_resolved_options("html",&frozen.content,&frozen.base_dir.to_string_lossy(),
+        &output.to_string_lossy(),&resolved,&frozen.name,&frozen.assets_dir,&app.paths.data_dir)?;
+    if result.ok&&result.canceled!=Some(true){
+        let bytes=crate::export_snapshot::read_absolute(output,MAX_COPY_ARTIFACT_BYTES).map_err(str::to_string)?;
+        let html=std::str::from_utf8(&bytes).map_err(|_|"export_snapshot_render_failed".to_string())?;
+        let html=export_html_fallback::augment(html,MAX_COPY_ARTIFACT_BYTES).map_err(str::to_string)?;
+        fs::write(output,html.as_bytes()).map_err(|_|"export_snapshot_persistence_failed".to_string())?;
+        result.size=Some(html.len()as u64);
+    }
+    Ok(result)
+}
 pub(crate) fn preview(app:&Arc<App>,body:&Value)->ApiResult<Value>{
     let id=identifier(body)?;let meta=authorized_snapshot(app,id)?;if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
     let store=service(app);let frozen=store.load(id).map_err(error)?;store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
@@ -255,3 +357,7 @@ pub(crate) fn legacy_guard(app:&Arc<App>,body:&Value)->ApiResult<()>{
 #[cfg(test)]
 #[path="export_snapshot_api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path="export_snapshot_artifact_tests.rs"]
+mod artifact_tests;

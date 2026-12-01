@@ -43,8 +43,8 @@ final class ExportStore implements AutoCloseable {
         if (name == null || name.isEmpty() || name.length() > 180 || name.startsWith(".")
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf)")) {
-            throw new IOException("另存文件名无效，只支持 Markdown、TXT 和 PDF 文件");
+                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf|html|htm)")) {
+            throw new IOException("另存文件名无效，只支持 Markdown、TXT、PDF 和 HTML 文件");
         }
         return name;
     }
@@ -52,6 +52,7 @@ final class ExportStore implements AutoCloseable {
     static String mimeType(String name) throws IOException {
         String lower = checkedName(name).toLowerCase(Locale.ROOT);
         if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         return lower.endsWith(".txt") ? "text/plain" : "text/markdown";
     }
 

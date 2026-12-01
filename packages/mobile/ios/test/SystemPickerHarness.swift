@@ -45,7 +45,7 @@ final class SystemPickerHarness: UIViewController {
         view.backgroundColor = .systemBackground
         try! FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
         for url in try! FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil) {
-            if url.lastPathComponent.hasPrefix("ReadMD-Chinese-CRLF") || url.lastPathComponent.hasPrefix("Existing-safety") || url.lastPathComponent.hasPrefix("ReadMD-Picker-Document") { try! FileManager.default.removeItem(at: url) }
+            if url.lastPathComponent.hasPrefix("ReadMD-Chinese-CRLF") || url.lastPathComponent.hasPrefix("Existing-safety") || url.lastPathComponent.hasPrefix("ReadMD-Picker-Document") || url.lastPathComponent.hasPrefix("ReadMD-Picker-Article") { try! FileManager.default.removeItem(at: url) }
         }
         try! original.write(to: documents.appendingPathComponent(existingName))
 
@@ -68,6 +68,7 @@ final class SystemPickerHarness: UIViewController {
         controls.addArrangedSubview(button("Save new fixture", "saveNew", #selector(saveNew)))
         controls.addArrangedSubview(button("Save existing fixture", "saveExisting", #selector(saveExisting)))
         controls.addArrangedSubview(button("Save PDF fixture", "savePDF", #selector(savePDF)))
+        controls.addArrangedSubview(button("Save HTML fixture", "saveHTML", #selector(saveHTML)))
         controls.addArrangedSubview(button("Inspect fixture bytes", "inspect", #selector(inspect)))
         controls.addArrangedSubview(result)
         controls.addArrangedSubview(inspection)
@@ -106,14 +107,16 @@ final class SystemPickerHarness: UIViewController {
     @objc private func saveNew() { save(name: uniqueName, data: payloadA) }
     @objc private func saveExisting() { save(name: existingName, data: payloadB) }
     @objc private func savePDF() { save(name: "ReadMD-Picker-Document.pdf", data: SystemPickerFixtures.pdf) }
+    @objc private func saveHTML() { save(name: "ReadMD-Picker-Article.html", data: SystemPickerFixtures.html) }
     private func save(name: String, data: Data) {
         guard let web = findWeb(reader.view) else { result.text = "web missing"; return }
         result.text = "pending"
         record(["event": "save_started", "name": name, "base64": data.base64EncodedString()])
+        let mime = name.hasSuffix(".pdf") ? "application/pdf" : name.hasSuffix(".html") ? "text/html;charset=utf-8" : "text/markdown"
         web.callAsyncJavaScript("""
             const bytes = Uint8Array.from(atob(payload), c => c.charCodeAt(0));
-            return await window.ReadMDNativeSaveDocument(new Blob([bytes], { type: 'text/markdown' }), name);
-            """, arguments: ["payload": data.base64EncodedString(), "name": name], in: nil, in: .page) { [weak self] outcome in
+            return await window.ReadMDNativeSaveDocument(new Blob([bytes], { type: mime }), name);
+            """, arguments: ["payload": data.base64EncodedString(), "name": name, "mime": mime], in: nil, in: .page) { [weak self] outcome in
             guard let self else { return }
             self.callbackCount += 1
             var event: [String: Any] = ["event": "save_callback", "count": self.callbackCount]
@@ -129,7 +132,7 @@ final class SystemPickerHarness: UIViewController {
     @objc private func inspect() {
         var files: [[String: Any]] = []
         for url in (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? [] {
-            guard ["md", "pdf"].contains(url.pathExtension.lowercased()), let bytes = try? Data(contentsOf: url) else { continue }
+            guard ["md", "pdf", "html", "htm"].contains(url.pathExtension.lowercased()), let bytes = try? Data(contentsOf: url) else { continue }
             files.append(["name": url.lastPathComponent, "base64": bytes.base64EncodedString(), "sha256": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()])
         }
         files.sort { ($0["name"] as! String) < ($1["name"] as! String) }

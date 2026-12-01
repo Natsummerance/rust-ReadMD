@@ -4,6 +4,15 @@ import PDFKit
 /// Deterministic valid PDF fixture for transport verification, not an assertion
 /// about ReadMD's PDF rendering. Offsets and stream length are calculated.
 enum SystemPickerFixtures {
+    /// Complete offline HTML fixture for byte transport, not HTML-exporter or
+    /// browser-rendering acceptance. Keep BOM/CRLF/Unicode and an inline image.
+    static var html: Data {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><path d=\"M0 0h8v8H0z\" fill=\"red\"/></svg>"
+        let image = Data(svg.utf8).base64EncodedString()
+        let source = "<!DOCTYPE html>\r\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>HTML 保存夹具</title><style>body{font-family:system-ui}</style></head>\r\n<body><h1>中文副本 café 🙂</h1><p>离线正文</p><img alt=\"内联图片\" src=\"data:image/svg+xml;base64,\(image)\"></body></html>\r\n"
+        return Data([0xef, 0xbb, 0xbf]) + Data(source.utf8)
+    }
+
     static var pdf: Data {
         let stream = "BT /F1 12 Tf 36 100 Td (ReadMD Files transport fixture) Tj ET\n"
         let objects = [

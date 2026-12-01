@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, webcrypto, createHash } = require('node:crypto');
 const reviewSource = fs.readFileSync(path.join(__dirname, '../assets/js/editor/review.js'), 'utf8');
 const exportSource = fs.readFileSync(path.join(__dirname, '../assets/js/features/export.js'), 'utf8');
 const clone = value => JSON.parse(JSON.stringify(value));
 function barrier() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const mobilePdfBytes = Buffer.from('%PDF-1.7\n%\xff\x80\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n', 'latin1');
+const mobileHtmlBytes = Buffer.from('<!doctype html><html><body>中文</body></html>', 'utf8');
 
 // Protocol double: verifies the adapter's ordering/consent and editor scope.
 // Filesystem freezing, output verification and SQLite atomicity have Rust tests.
@@ -32,7 +33,7 @@ async function fixture(settings = {}) {
   nodes.get('edit-area').value = snapshot.content;
   const listeners = new Map();
   const document = { getElementById: name => nodes.get(name) || null, querySelectorAll: () => [], createElement: node, addEventListener() {} };
-  const window = { READMD_ENGINE: 'rust', READMD_MOBILE: settings.mobile === true, crypto: { randomUUID }, i18n: { t: (key, params) => key + (params ? JSON.stringify(params) : '') },
+  const window = { READMD_ENGINE: 'rust', READMD_MOBILE: settings.mobile === true, crypto: { randomUUID, subtle: webcrypto.subtle }, i18n: { t: (key, params) => key + (params ? JSON.stringify(params) : '') },
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
     dispatchEvent(event) { for (const listener of listeners.get(event.type) || []) listener(event); } };
   if (settings.mobile) {
@@ -91,6 +92,13 @@ async function fixture(settings = {}) {
       prepared.runtime_ready = true; return response({ ok: true, snapshot_id: body.snapshot_id, runtime_ready: true });
     }
     if (body.action === 'discard') return response({ ok: true });
+    if (body.action === 'artifact') {
+      assert.ok(frozen.has(body.snapshot_id));
+      if (settings.artifactFailure) return response({ ok: false, error_code: settings.artifactFailure }, false);
+      return response({ ok: true, format: 'html', mime: 'text/html;charset=utf-8', encoding: 'base64',
+        bytes_base64: mobileHtmlBytes.toString('base64'), sha256: createHash('sha256').update(mobileHtmlBytes).digest('hex'),
+        size: mobileHtmlBytes.length, snapshot_id: body.snapshot_id, exported_copy: true, ...settings.htmlArtifact });
+    }
     if (body.action === 'figures') {
       const prepared = frozen.get(body.snapshot_id); assert.equal(prepared.runtime_ready, true);
       if (settings.figuresRequireFonts) { prepared.figures_require_fonts = true; prepared.runtime_ready = installed.has('fonts'); }
@@ -518,6 +526,42 @@ function assertNoMobileReviewCommit(app) {
   assert.equal(app.calls.some(call => call.url === '/api/export' || call.url === 'native-legacy'
     || ['commit', 'reconcile', 'resolve'].includes(call.body.action)), false, 'a PDF copy never publishes a desktop output or accepts review changes');
 }
+
+test('mobile HTML exports verified frozen bytes as a copy and keeps the dirty draft', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'html' });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot);
+  await app.run();
+  const saved = app.calls.find(call => call.url === 'mobile-save');
+  assert.deepEqual(saved.body, { name: 'A.html', type: 'text/html;charset=utf-8', size: mobileHtmlBytes.length, bytes: mobileHtmlBytes.toString('base64') });
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'artifact', 'discard']);
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
+  assert.equal(app.nodes.get('export-result').className, 'export-result ok');
+  assertNoMobileReviewCommit(app);
+});
+
+test('mobile HTML refuses pending review, altered artifacts and canceled system saves', async () => {
+  const pending = await fixture({ mobile: true, format: 'html', choice: 'export' });
+  const original = clone(pending.snapshot); await pending.run();
+  assert.deepEqual(pending.snapshot, original);
+  assert.equal(pending.calls.some(call => call.body.action === 'artifact' || call.url === 'mobile-save'), false);
+  for (const settings of [
+    { htmlArtifact: { sha256: '0'.repeat(64) } },
+    { htmlArtifact: { snapshot_id: 'different' } },
+    { htmlArtifact: { size: mobileHtmlBytes.length + 1 } },
+    { artifactFailure: 'cancelled' },
+    { nativeOutcome: { canceled: true } },
+    { nativeFailure: true },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'html', ...settings });
+    app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content;
+    const draft = retainedMobileDraft(app); await app.run();
+    assert.deepEqual(retainedMobileDraft(app), draft);
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess')), false);
+    if (settings.htmlArtifact) assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    assertNoMobileReviewCommit(app);
+  }
+});
 
 test('mobile PDF exports the frozen artifact bytes only after recovery and native readback, retaining the dirty source', async () => {
   const app = await fixture({ mobile: true, noPending: true, format: 'pdf' });

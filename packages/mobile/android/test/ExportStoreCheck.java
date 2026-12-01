@@ -53,6 +53,8 @@ public final class ExportStoreCheck {
             }
             check(entries(directory) == 1, "successful and failed writes leave no private snapshot after close");
             check("application/pdf".equals(ExportStore.mimeType("中文报告.PDF")), "PDF uses its native document MIME type");
+            check("text/html".equals(ExportStore.mimeType("中文报告.HTML")), "HTML uses its native document MIME type");
+            check("text/html".equals(ExportStore.mimeType("report.htm")), "HTM uses its native document MIME type");
             check("text/markdown".equals(ExportStore.mimeType("notes.md")), "Markdown keeps its MIME type");
             check("text/plain".equals(ExportStore.mimeType("notes.txt")), "text keeps its MIME type");
             byte[] pdf = "%PDF-1.7\n\u0000\u00ff\n%%EOF".getBytes(StandardCharsets.ISO_8859_1);
@@ -64,7 +66,7 @@ public final class ExportStoreCheck {
                 check(Arrays.equals(pdf, result.toByteArray()), "binary PDF bytes are copied and verified unchanged");
                 rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(pdf, pdf.length - 1)), () -> true), "truncated PDF cannot be acknowledged");
             }
-            for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.html", "a.md\u0000", null}) {
+            for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
             }
             rejects(() -> new ExportStore(directory, "large.md", ExportStore.MAX_BYTES + 1), "oversize metadata rejected before file creation");

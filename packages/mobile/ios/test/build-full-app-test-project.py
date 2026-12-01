@@ -9,7 +9,7 @@ project=output/'FullAppQA.xcodeproj'; project.mkdir(exist_ok=True)
 objects={}
 def add(kind,**values):
     key=f'{len(objects)+1:024X}'; objects[key]={'isa':kind,**values}; return key
-source=Path(__file__).with_name('FullAppHandoffUITests.swift').resolve()
+source=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else Path(__file__).with_name('FullAppHandoffUITests.swift').resolve()
 ref=add('PBXFileReference',lastKnownFileType='sourcecode.swift',path=str(source),sourceTree='<absolute>')
 build=add('PBXBuildFile',fileRef=ref)
 phase=add('PBXSourcesBuildPhase',buildActionMask=2147483647,files=[build],runOnlyForDeploymentPostprocessing=0)

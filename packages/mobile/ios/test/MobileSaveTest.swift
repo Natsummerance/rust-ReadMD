@@ -30,6 +30,13 @@ struct MobileSaveTest {
         try Data().write(to: destination)
         try empty.verify(destination)
         empty.cleanup()
+        let html = Data("<!doctype html><p>中文</p>".utf8)
+        let htmlSave = try MobileSave(name: "报告.HTML", size: html.count)
+        try htmlSave.append(index: 0, base64: html.base64EncodedString())
+        try htmlSave.seal(chunks: 1)
+        try html.write(to: destination)
+        try htmlSave.verify(destination)
+        htmlSave.cleanup()
         print("MobileSave: order, payload, verified copy, mismatch and cleanup passed")
     }
 }

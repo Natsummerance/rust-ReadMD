@@ -114,6 +114,30 @@ final class SystemPickerUITests: XCTestCase {
         XCTAssertEqual(report["temporary_exports"] as? Int, 0)
     }
 
+    func testHTMLBytesAndVerifiedExportCopyCallback() {
+        open("saveHTML")
+        chooseOwnDocuments()
+        app.buttons["Save"].firstMatch.tap()
+        waitCallback("\"saved\":true")
+        XCTAssertTrue(app.staticTexts["saveResult"].label.contains("\"exportedCopy\":true"))
+        let report = inspect()
+        XCTAssertEqual(bytes("ReadMD-Picker-Article.html", report), SystemPickerFixtures.html)
+        XCTAssertEqual(bytes("Existing-safety.md", report), original)
+        XCTAssertEqual(report["callback_count"] as? Int, 1)
+        XCTAssertEqual(report["temporary_exports"] as? Int, 0)
+    }
+
+    func testHTMLCancellationDoesNotWriteOrClaimSaved() {
+        open("saveHTML")
+        cancelPicker()
+        let report = inspect()
+        XCTAssertNil(bytes("ReadMD-Picker-Article.html", report))
+        XCTAssertEqual(bytes("Existing-safety.md", report), original)
+        XCTAssertEqual(report["callback_count"] as? Int, 1)
+        XCTAssertEqual(report["temporary_exports"] as? Int, 0)
+        XCTAssertFalse(app.staticTexts["saveResult"].label.contains("\"saved\":true"))
+    }
+
     func testExistingFileIsNotSilentlyOverwrittenAndCanBeCancelled() {
         open("saveExisting")
         chooseOwnDocuments()
