@@ -36,6 +36,13 @@
       catch (_) { pending.delete(id); clearTimeout(timer); reject(new Error('系统保存连接已关闭')); }
     });
   }
+  window.ReadMDNativeDocumentOrigin = async function (path) {
+    if (typeof path !== 'string' || !path || path.length > 32768 || path.includes('\0')) return false;
+    await ready;
+    const result = await request('origin', { path });
+    return result?.copy === true;
+  };
+  window.dispatchEvent?.(new Event('readmd:android-origin-ready'));
   window.ReadMDNativeSaveDocument = async function (blob, name) {
     if (!(blob instanceof Blob)) throw new Error('另存数据无效');
     if (blob.size > MAX_BYTES) throw new Error('文件超过 32 MiB 另存上限');

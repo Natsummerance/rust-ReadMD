@@ -1363,6 +1363,26 @@ fn identity_file(file: &File, kind: &Kind) -> io::Result<Identity> {
 fn identity_path(path: &Path, kind: Kind) -> io::Result<Identity> {
     identity_file(&open_identity(path, false)?, &kind)
 }
+
+/// Reclaim only an empty, upload-created directory. There is deliberately no
+/// uploaded-file deletion API: same-inode writers need not cooperate with us.
+pub(crate) fn remove_empty_upload_directory(path: &Path, witness: &File, parent: &File) -> io::Result<bool> {
+    let identity = identity_file(witness, &Kind::Directory)?;
+    let parent_identity = identity_file(parent, &Kind::Directory)?;
+    if identity.index == 0 || identity.created == 0 || parent_identity.index == 0 || parent_identity.created == 0 { return Ok(false); }
+    #[cfg(unix)]
+    { unix::remove_empty_upload_directory(path, &identity, &parent_identity) }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // The child reaper opens with DELETE access. Pin its original parent
+        // against rename/reparse mutation before allowing that lookup.
+        let guard = OpenOptions::new().access_mode(0x80).share_mode(1)
+            .custom_flags(0x02000000 | 0x00200000).open(path.parent().ok_or_else(invalid)?)?;
+        if identity_file(&guard, &Kind::Directory)? != parent_identity { return Ok(false); }
+        remove_identified(path, &[identity], &Kind::Directory, None)
+    }
+}
 #[cfg(windows)]
 fn remove_identified(
     path: &Path,

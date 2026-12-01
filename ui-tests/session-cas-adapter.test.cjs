@@ -10,6 +10,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const tabsSource = fs.readFileSync(path.join(__dirname, '../assets/js/core/tabs.js'), 'utf8');
 const reviewSource = fs.readFileSync(path.join(__dirname, '../assets/js/editor/review.js'), 'utf8');
 const readerSource = fs.readFileSync(path.join(__dirname, '../assets/js/reader/render.js'), 'utf8');
+const previewSource = fs.readFileSync(path.join(__dirname, '../assets/js/editor/preview.js'), 'utf8');
 const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const A = 'C:/Synthetic/Session/A.md', B = 'C:/Synthetic/Session/B.md';
@@ -63,7 +64,7 @@ function backend(initial = null, { recoveryGuards = true } = {}) {
   return service;
 }
 async function app(options = {}) {
-  const server = options.server || backend(), local = new Map(), timers = new Map(), listeners = new Map(), drafts = new Map(), discarded = [], toasts = [], fileCalls = [], renameCalls = [];
+  const server = options.server || backend(), local = new Map(), timers = new Map(), listeners = new Map(), drafts = new Map(), discarded = [], toasts = [], fileCalls = [], renameCalls = [], originCalls = [];
   let serial = 0;
   if (options.mirror) local.set('readmd-session', JSON.stringify(options.mirror));
   function tab(at) { return { id: 'synthetic-tab-' + (++serial), mode: 'file', path: at, name: at.split('/').pop(),
@@ -74,7 +75,9 @@ async function app(options = {}) {
   const listen = (type, callback) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(callback); };
   const document = { body: { inert: false }, readyState: 'loading', activeElement: null, hidden: false,
     getElementById: () => null, addEventListener: listen, querySelectorAll: () => [], createElement: () => ({ setAttribute() {}, addEventListener() {} }) };
-  const window = { READMD_ENGINE: options.legacy ? 'legacy' : 'rust', READMD_MOBILE: options.mobile === true, crypto: { randomUUID }, i18n: { t: key => key },
+  const window = { READMD_ENGINE: options.legacy ? 'legacy' : 'rust', READMD_MOBILE: options.mobile === true, READMD_ANDROID: options.android === true,
+    ...(options.origin ? { ReadMDNativeDocumentOrigin: async at => { originCalls.push(at); return options.origin(at); } } : {}),
+    crypto: { randomUUID }, i18n: { t: key => key },
     addEventListener: listen, dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); },
     ReadMDAiHarness: { pauseTab: async () => true, reserveTabForRename: async () => true, releaseTab() {} },
     ReadMDRecovery: {
@@ -141,7 +144,7 @@ async function app(options = {}) {
   context.promptDirtyClose = async () => options.choice || 'cancel';
   window.__readmdSessionReady = window.ReadMDSession.restore();
   if (!options.deferRestore) await window.__readmdSessionReady;
-  return { server, state, first, second, window, document, context, drafts, discarded, toasts, local, timers, fileCalls, renameCalls,
+  return { server, state, first, second, window, document, context, drafts, discarded, toasts, local, timers, fileCalls, renameCalls, originCalls,
     posts: () => server.calls.filter(call => call.method === 'POST'),
     async settled() { await turn(); await context.settingsSaveQueue; },
     emit(type) { for (const callback of listeners.get(type) || []) callback({ type }); },
@@ -151,6 +154,86 @@ async function app(options = {}) {
       return window.ReadMDReview.snapshot(owner);
     } };
 }
+
+scenario('Android closed recent reopens through native persisted facts without a session copy flag', async () => {
+  const a = await app({ cold: true, mobile: true, android: true, reader: true, origin: at => at === A });
+  await a.context.loadFile(A);
+  const first = a.state.tabs[0];
+  assert.equal(first.copyOriginStatus, 'copy'); assert.equal(first.browserCopy, true); assert.match(first.title, /应用内副本/);
+  await a.context.closeTab(first.id, true);
+  assert.equal(a.state.tabs.length, 0); assert.equal(a.server.value.tabs.length, 0);
+  await a.context.loadFile(A);
+  assert.notEqual(a.state.tabs[0].id, first.id); assert.equal(a.state.tabs[0].copyOriginStatus, 'copy');
+  assert.equal(await a.window.ReadMDSession.flush(), true);
+  const restarted = await app({ server: a.server, cold: true, mobile: true, android: true, origin: at => at === A });
+  assert.equal(restarted.state.tabs[0].copyOriginStatus, 'copy'); assert.equal(restarted.state.tabs[0].browserCopy, true);
+  assert.deepEqual(a.originCalls, [A, A]);
+});
+
+for (const origin of [undefined, () => false, () => 'true', () => { throw Error('synthetic corrupt/missing registry'); }]) {
+  scenario('Android stale session hints remain explicitly unconfirmed when native evidence is absent or fails ' + String(origin), async () => {
+    const a = await app({ server: backend(session([descriptor(A, { browserCopy: true })])), cold: true, mobile: true, android: true, origin, reader: true });
+    const copy = a.state.tabs[0];
+    assert.equal(copy.browserCopy, false); assert.equal(copy.copyOriginStatus, 'unknown'); assert.match(copy.title, /来源未确认/);
+    await a.context.loadFile(A, { force: true, browserCopy: true });
+    assert.equal(copy.browserCopy, false); assert.equal(copy.copyOriginStatus, 'unknown');
+    assert.equal(copy.path, A); assert.equal(copy.content, BODY);
+    a.window.i18n.currentLang = 'en'; a.emit('readmd:language-changed'); assert.match(copy.title, /Origin unconfirmed/);
+  });
+}
+
+for (const mobile of [false, true]) {
+  scenario('desktop/iOS never consult Android origin or change original title, mobile=' + mobile, async () => {
+    const a = await app({ server: backend(session([descriptor(A)])), cold: true, mobile, reader: true, origin: () => true });
+    await a.context.loadFile(A, { force: true });
+    const originalCommit = async () => true; a.context.commitDocumentSave = originalCommit;
+    a.emit('readmd:android-origin-ready'); await a.settled();
+    assert.equal(a.context.commitDocumentSave, originalCommit, 'desktop/iOS save entry is not wrapped');
+    assert.deepEqual(a.originCalls, []); assert.equal(a.state.tabs[0].copyOriginStatus, undefined);
+    assert.equal(a.state.tabs[0].browserCopy, false); assert.equal(a.state.tabs[0].title, 'A.md');
+  });
+}
+
+scenario('late Android readiness replaces stale hints and rejects obsolete origin replies', async () => {
+  const a = await app({ mobile: true }); a.first.browserCopy = true;
+  const waiting = deferred(); a.window.READMD_ANDROID = true;
+  a.window.ReadMDNativeDocumentOrigin = () => waiting.promise;
+  const refresh = a.window.ReadMDFileCopy.refresh(a.first);
+  assert.equal(a.first.copyOriginStatus, 'unknown'); assert.match(a.first.title, /来源未确认/);
+  a.first.path = '/synthetic/retargeted.md'; a.first.revision = 'new-revision';
+  waiting.resolve(true); await refresh;
+  assert.equal(a.first.copyOriginStatus, 'unknown'); assert.equal(a.first.path, '/synthetic/retargeted.md');
+  a.window.ReadMDNativeDocumentOrigin = async () => true;
+  a.emit('readmd:android-origin-ready'); await a.settled();
+  assert.equal(a.first.copyOriginStatus, 'copy');
+});
+
+scenario('Android post-save origin failure preserves successful commit result and saved body', async () => {
+  const a = await app({ mobile: true, android: true, origin: () => { throw Error('metadata unavailable'); } });
+  a.window.ReadMDRecovery.saved = async () => {};
+  a.context.renderActiveTab = async () => {};
+  vm.runInContext(previewSource.slice(previewSource.indexOf('async function commitDocumentSave('), previewSource.indexOf('\nasync function saveEdit(')), a.context);
+  a.emit('readmd:android-origin-ready'); await a.settled();
+  const snapshot = { tab: a.first, content: BODY, encoding: 'utf-8' };
+  assert.equal(await a.context.commitDocumentSave(snapshot, A, { revision: 'saved-revision' }), true);
+  await a.settled();
+  assert.equal(a.first.original, BODY); assert.equal(a.first.content, BODY); assert.equal(a.first.revision, 'saved-revision');
+  assert.equal(a.first.isDirty, false); assert.equal(a.first.copyOriginStatus, 'unknown');
+  assert.match(a.first.title, /来源未确认/);
+});
+
+scenario('a pending Android origin read respects the durable close barrier before mutating tabs', async () => {
+  const entered = deferred(), release = deferred(); let first = true;
+  const a = await app({ mobile: true, android: true, reader: true, origin: async () => {
+    if (first) { first = false; entered.resolve(); await release.promise; } return true;
+  } });
+  const read = a.context.loadFile(A, { force: true }); await entered.promise;
+  const hold = a.server.pause(() => true), close = a.context.closeTab(a.second.id, true); await hold.entered.promise;
+  release.resolve(); await turn();
+  assert.equal(a.state.tabs.length, 2); assert.equal(a.fileCalls.length, 1);
+  hold.release.resolve(); await Promise.all([close, read]);
+  assert.equal(a.state.tabs.length, 1); assert.equal(a.first.copyOriginStatus, 'copy'); assert.equal(a.fileCalls.length, 2);
+});
 
 scenario('mobile copy provenance survives acknowledged session restart without reclassifying originals', async () => {
   const a = await app({ mobile: true }); a.first.browserCopy = true;

@@ -28,6 +28,10 @@ function harness(options = {}) {
       const value = JSON.parse(raw); calls.push(value);
       check(raw.length < 45 * 1024, 'bounded IPC envelope');
       let result = { accepted: true }, error;
+      if (value.action === 'origin') {
+        result = { copy: options.copy ?? false };
+        if (options.originFailure) error = '来源未确认';
+      }
       if (value.action === 'begin') result = { transfer: 'private-transfer' };
       if (value.action === 'chunk') chunks.push(Buffer.from(value.data, 'base64'));
       if (value.action === 'save') {
@@ -83,6 +87,21 @@ for (const options of [{ cancel: true }, { fail: true }]) {
 {
   const iframe = harness({ iframe: true });
   check(iframe.window.ReadMDNativeSaveDocument === undefined, 'bridge is never installed in an iframe');
+  check(iframe.window.ReadMDNativeDocumentOrigin === undefined, 'origin bridge is never installed in an iframe');
+}
+for (const copy of [true, false, 'true']) {
+  const page = harness({ copy });
+  try {
+    check(await page.window.ReadMDNativeDocumentOrigin('/synthetic/exact.md') === (copy === true), 'only boolean true confirms native import origin');
+    check(page.calls.length === 1 && page.calls[0].action === 'origin' && page.calls[0].path === '/synthetic/exact.md', 'query transmits exact path only on trusted port');
+    check(!page.calls.some(call => ['begin', 'chunk', 'save'].includes(call.action)), 'origin lookup does not create a save or registration request');
+    check(await page.window.ReadMDNativeDocumentOrigin('bad\0path') === false && page.calls.length === 1, 'invalid origin paths fail without IPC');
+  } finally { page.close(); }
+}
+{
+  const page = harness({ originFailure: true });
+  try { await assert.rejects(page.window.ReadMDNativeDocumentOrigin('/synthetic.md'), /来源未确认/); checks++; }
+  finally { page.close(); }
 }
 for (const outcome of ['saved', 'cancel', 'failure', 'invalid']) {
   for (const exitAfterSave of [false, true]) {

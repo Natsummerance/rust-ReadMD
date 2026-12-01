@@ -23,6 +23,13 @@ public final class ReadMDApp extends Application {
     final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Session session;
 
+    private OriginRegistry origins() {
+        return new OriginRegistry(new File(getNoBackupFilesDir(), "document-origins-v1.bin").toPath(),
+                new File(getFilesDir(), "readmd/documents/imports").toPath(), AndroidOriginIdentity::snapshot);
+    }
+
+    boolean isRegisteredCopy(String path) { return origins().isRegisteredCopy(path); }
+
     static final class Session {
         final String url;
         final String password;
@@ -116,7 +123,7 @@ public final class ReadMDApp extends Application {
         Path directory = new File(getFilesDir(), "readmd/documents/imports").toPath();
         try (InputStream source = resolver.openInputStream(uri)) {
             if (source == null) throw new IOException("无法读取所选文件");
-            return ImportStore.copy(source, name, directory).toString();
+            return ImportStore.copyRegistered(source, name, directory, origins()).toString();
         }
     }
 }

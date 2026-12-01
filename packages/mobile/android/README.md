@@ -27,6 +27,10 @@ bash packages/mobile/android/build-debug.sh
 
 当前文件入口明确为**导入副本**：支持 Markdown/TXT，单文件最多 32 MiB。每次导入写入应用私有目录中的独立文件夹，同名文件不会覆盖；中断和超限会清理未完成文件。前端桥 `window.ReadMDNativePickDocument()` 返回 `{path, browserCopy:true}`，取消返回 `null`，失败拒绝 Promise。编辑和保存只影响副本，卸载应用会移除它。此流程不能作为已支持原文件保存、系统文件长期回写或跨设备交接的证据。
 
+导入成功还要求原生私有来源登记落盘并回读确认。登记位于 `getNoBackupFilesDir()`，绑定真实导入的 exact canonical 私有路径、文件对象 stat（设备、inode、ctime/mtime 纳秒、大小、链接数）及 SHA-256；仅按路径前缀、会话标记或最近记录不能确认来源。受信主 frame 消息桥只返回布尔来源，不登记文件、不授予或改变文件权限。重启、会话恢复和已关闭标签从最近记录重开时重新查询此登记，不依赖 loopback 端口、localStorage 或可清除的搜索索引。
+
+缺失/损坏登记、旧版未登记文件、对象或内容改变、桥不可用一律显示“来源未确认”，不会静默称为原件。普通原子保存也可能使对象身份变化；本轮只重新核验并明确降为未确认，不扩张保存授权或自动续认。登记损坏拒绝新登记且保留原有字节；登记写入/回读失败不会删除已经完成的导入副本，也不会返回成功路径，提示导入数据仍保留。未完成的导入仍按原有规则清理。应用内保存及系统另存流程不因来源未知而清除用户数据。
+
 共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥只导出 Markdown/TXT 内容副本，不重定向当前标签或清除其脏状态、恢复草稿和待审内容。存在暂存资源时前端明确失败并保留原草稿与资源，避免只写出不完整的 Markdown。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
 
 另存数据只经 `WebMessagePort` 传输，端口通过精确 loopback origin 的 `postWebMessage` 交付给 Reader 主 frame，不使用 Java 对象接口，不把内容、口令或 URI 写入 URL 或日志。单文件最多 32 MiB，每块最多 32 KiB；宿主独立核对大小、严格字段、序号与完整性。快照只写入应用私有缓存，成功、失败、取消、导航或活动销毁后清理；进程异常退出留下的快照在下次内核启动前清理。系统选择器结果绑定对应快照，过期结果不能写出后来的草稿。未使用持久 URI 授权或全盘存储权限。
@@ -40,6 +44,8 @@ bash packages/mobile/android/verify-host.sh
 ```
 
 这个检查在本机 JDK 上验证精确 origin、主文档路径、文件名、同名副本、32 MiB 上限、读取中断清理、导出分块及回读摘要；Node VM 检查桥的主 frame/能力值边界、UTF-8 分块、取消与失败传播，以及共享 Save As 保留草稿/待审状态和拒绝缺资源导出。另存桥已用现有 API 35 工具链编译通过；这些检查不替代 Android 选择器和 provider 的运行验收。
+
+来源核验直接用 `Os.read` 读取，并在 `finally` 中由唯一所有者调用一次 `Os.close`，不把外部描述符交给流包装器。host 检查用 Android system doubles 执行生产读取代码，覆盖成功、异常及反复查询的释放路径；它不代表已测得 Android 运行时描述符计数。
 
 已使用 API 35 工具链离线构建 ARM64 调试包，并在独立 Android 模拟器验证启动、中文 Markdown 副本导入、编辑、撤销、重做、保存、最近文件重开和重启恢复。测试期间原始文件保持不变；该结果不代表真实设备或原文件写回已通过。
 

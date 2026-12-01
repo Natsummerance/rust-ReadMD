@@ -110,6 +110,17 @@ final class DocumentExport {
             request = value.optString("request", "");
             if (!request.matches("[1-9][0-9]{0,9}") || !nonce.equals(value.opt("nonce"))) return;
             String action = value.optString("action", "");
+            if ("origin".equals(action)) {
+                keys(value, "nonce", "request", "action", "path");
+                String path = value.getString("path");
+                if (path.length() > 32768 || path.indexOf(0) >= 0) throw new IOException("invalid_origin_request");
+                final String reply = request, page = nonce;
+                worker.execute(() -> {
+                    boolean confirmed = ((ReadMDApp)activity.getApplication()).isRegisteredCopy(path);
+                    main.post(() -> { if (page.equals(nonce) && trusted.getAsBoolean()) answer(reply, object("copy", confirmed), null); });
+                });
+                return;
+            }
             if ("begin".equals(action)) {
                 keys(value, "nonce", "request", "action", "name", "size");
                 if (isBusy() || !canBegin.getAsBoolean()) { answer(request, null, "已有文件选择或保存任务"); return; }

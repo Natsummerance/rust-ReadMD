@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 mod chat_stream;
+mod upload;
 pub(crate) mod provider_write_plan;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -3075,105 +3076,26 @@ fn save_document_request(app: &Arc<App>, requested: &Path, payload: &Value, text
     Ok(Response::json_status(status, &result))
 }
 
-/// `Handler._do_upload` (`readmd.py:3495-3527`).
-///
-/// The whole body — `int(Content-Length)`, `rfile.read`, `makedirs`, the write —
-/// sits in one `try`, so every escape is
-/// `500 {'error': '上传失败：%s' % e}` (`readmd.py:3526-3527`), in the
-/// LegacyError shape with the exception text inside `error`.  Success is
-/// `200 {'path': target}` — the single key `readmd.py:3524` sends; the kernel's
-/// earlier `ok`/`name`/`size`/`url`/`displayPath`/`relPath` body was invented.
+/// Preserve the legacy `{path}` response while giving each selection its own
+/// private directory. A display name is never an identity or a replacement grant.
 fn h_upload(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
-    let failed = |e: String| ApiError::legacy_error(500, format!("上传失败：{e}"));
-    let ext = req.q("ext").unwrap_or("").to_string();
-    // Extensions are a single suffix, never a path. In particular, the
-    // generated-name branch must not allow `ext` to escape the uploads root.
-    let extension = ext.strip_prefix('.').unwrap_or(&ext);
-    if !extension.is_empty() && (extension.len() > 32 || !extension.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')) {
-        return Err(ApiError::bad_request("unsupported_format"));
-    }
-    // `qs.get('name', [''])[0] or qs.get('filename', [''])[0]` (`readmd.py:1230`).
-    let name = {
-        let first = req.q("name").unwrap_or("");
-        if first.is_empty() {
-            req.q("filename").unwrap_or("").to_string()
-        } else {
-            first.to_string()
-        }
-    };
-    let suffix = |ext: &str| -> String {
-        if ext.is_empty() {
-            ".bin".to_string()
-        } else if ext.starts_with('.') {
-            ext.to_string()
-        } else {
-            format!(".{ext}")
-        }
-    };
-    let dir = app.paths.uploads_dir();
-    let bytes = req.body.clone();
-    if bytes.is_empty() {
-        // `if not data:` (`readmd.py:3500-3502`).
-        return Err(ApiError::legacy_error(400, "空文件"));
-    }
-    let target = if !name.is_empty() {
-        // `re.sub(r'[\\/*?:"<>|]', '_', name).strip()` (`readmd.py:3506-3507`).
-        let safe_name: String = name
-            .chars()
-            .map(|c| match c {
-                '\\' | '/' | '*' | '?' | '"' | ':' | '<' | '>' | '|' => '_',
-                other => other,
-            })
-            .collect();
-        let safe_name = safe_name.trim().to_string();
-        let stem = if safe_name.is_empty() {
-            format!("document{}", suffix(&ext))
-        } else {
-            safe_name
-        };
-        dir.join(stem)
-    } else {
-        dir.join(format!("{}{}", uuid_hex(req), suffix(&ext)))
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
-    let data_root = std::fs::canonicalize(&app.paths.data_dir).map_err(|e| failed(e.to_string()))?;
-    let upload_root = std::fs::canonicalize(&dir).map_err(|e| failed(e.to_string()))?;
-    if !upload_root.starts_with(&data_root) || target.parent() != Some(dir.as_path()) {
-        return Err(ApiError::bad_request("invalid_upload_target"));
-    }
-    if let Err(e) = content::write_bytes_atomic(&target, &bytes) {
-        return Err(failed(e.to_string()));
-    }
-    // `readmd.py:3517-3522` — a stale converted `.md` sibling is dropped so the
-    // freshly uploaded bytes are what the reader opens.
-    if content::ext_of(&target) != "md" {
-        let sibling = target.with_extension("md");
-        if sibling.is_file() && sibling != target {
-            let _ = std::fs::remove_file(&sibling);
+    let name = req.q("name").filter(|name| !name.is_empty()).or_else(|| req.q("filename")).unwrap_or("");
+    let name = upload::checked_name(name, req.q("ext").unwrap_or(""))
+        .map_err(ApiError::bad_request)?;
+    if req.body.is_empty() { return Err(ApiError::legacy_error(400, "空文件")); }
+    if req.body.len() > MAX_BODY { return Err(ApiError::bad_request("upload_too_large")); }
+    match upload::store(&app.paths.data_dir, &name, &req.body) {
+        Ok(path) => Ok(Response::json(&json!({"path":path.to_string_lossy()}))),
+        Err(error) => {
+            let mut body = json!({"error":format!("上传失败：{}",error.cause)});
+            if let Some(path) = error.retained {
+                body["error_code"] = json!("upload_staging_retained");
+                body["retained"] = json!(true);
+                body["staging_path"] = json!(path);
+            }
+            Ok(Response::json_status(500, &body))
         }
     }
-    Ok(Response::json(&json!({ "path": target.to_string_lossy() })))
-}
-
-/// `uuid.uuid4().hex` stand-in: the kernel has no uuid crate vendored, and
-/// `_do_upload` only needs 32 unpredictable hex characters.
-fn uuid_hex(req: &Request) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut seed = (nanos as u64) ^ ((nanos >> 64) as u64) ^ ((req.body.len() as u64) << 32);
-    let mut out = String::with_capacity(32);
-    for _ in 0..4 {
-        // SplitMix64 step, rendered as 8 hex digits per round.
-        seed = seed.wrapping_add(0x9E3779B97F4A7C15);
-        let mut z = seed;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-        out.push_str(&format!("{:016x}", z ^ (z >> 31)));
-    }
-    out.truncate(32);
-    out
 }
 
 

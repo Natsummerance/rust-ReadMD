@@ -30,6 +30,13 @@ test('mobile copy notice remains outside the editor and clears for originals and
   window.i18n.currentLang = 'en';
   assert.equal(window.ReadMDFileCopy.title('notes.md', true), 'notes.md (App copy)');
   assert.equal(window.ReadMDFileCopy.title('notes.md', false), 'notes.md');
+  window.READMD_ANDROID = true;
+  const unknown = { browserCopy: false, copyOriginStatus: 'unknown', path: '/anything.md' };
+  state.mode = 'file'; window.ReadMDFileCopy.notice(unknown);
+  assert.match(currentNotice().textContent, /Origin unconfirmed.*currently open file/);
+  assert.match(window.ReadMDFileCopy.title('notes.md', false, 'unknown'), /Origin unconfirmed/);
+  window.i18n.currentLang = 'zh-CN'; window.ReadMDFileCopy.notice(unknown);
+  assert.match(currentNotice().textContent, /来源未确认.*保存仅写入当前打开的文件/);
 });
 
 test('a Markdown heading sharing the notice ID is never edited, adopted or removed', () => {

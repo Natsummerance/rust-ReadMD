@@ -151,7 +151,7 @@ public final class MainActivity extends Activity {
             bridgeToken = hex.toString();
             final String pageToken = bridgeToken;
             // A capability in the main document avoids exposing a Java object to every iframe.
-            String script = "(()=>{const pending=new Map();let seq=0;const token=" + JSONObject.quote(bridgeToken) + ";"
+            String script = "(()=>{window.READMD_ANDROID=true;window.dispatchEvent(new Event('readmd:android-origin-ready'));const pending=new Map();let seq=0;const token=" + JSONObject.quote(bridgeToken) + ";"
                     + "window.__readmdAndroidReply=(id,result,error)=>{const p=pending.get(id);if(!p)return;pending.delete(id);error?p.reject(new Error(error)):p.resolve(result);};"
                     + "window.ReadMDNativePickDocument=()=>new Promise((resolve,reject)=>{const id=String(++seq);pending.set(id,{resolve,reject});"
                     + "location.href='readmd-native://document/pick?nonce='+token+'&request='+id;});})();";

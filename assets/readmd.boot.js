@@ -2133,14 +2133,60 @@ window.ReadMDDocumentAccess = (() => {
 // Display provenance only. A retained copy flag never grants native file access.
 window.ReadMDFileCopy = (() => {
   let node = null;
+  let saveHookInstalled = false;
+  const checks = new WeakMap();
   const chinese = () => /^zh/i.test(window.i18n?.currentLang || 'zh');
+  const android = () => window.READMD_ANDROID === true;
+  const unknownLabel = () => chinese() ? '来源未确认' : 'Origin unconfirmed';
   const label = () => window.READMD_MOBILE === true
     ? (chinese() ? '应用内副本' : 'App copy')
     : (window.i18n?.t('app.browserCopy') || 'browser copy');
-  const title = (name, copy) => copy === true ? `${name} (${label()})` : name;
+  const title = (name, copy, origin) => android() && origin === 'unknown'
+    ? `${name} (${unknownLabel()})` : copy === true ? `${name} (${label()})` : name;
+  async function checkNative(path) {
+    if (!android() || !path) return null;
+    try { return await window.ReadMDNativeDocumentOrigin?.(path) === true ? 'copy' : 'unknown'; }
+    catch (_) { return 'unknown'; }
+  }
+  function fields(name, origin) {
+    return { copyOriginStatus: origin, browserCopy: origin === 'copy', title: title(name, origin === 'copy', origin) };
+  }
+  // Read-only UI metadata. An old request cannot relabel a retargeted/closed tab.
+  async function refresh(tab) {
+    if (!android() || !tab?.path || tab.isVirtual) return;
+    const path = tab.path, revision = tab.revision, token = {};
+    checks.set(tab, token);
+    Object.assign(tab, fields(tab.name, 'unknown'));
+    try {
+      if (state.tabs.includes(tab)) { localizeOpenTabs(); notice(getActiveTab()); }
+      const origin = await checkNative(path);
+      if (checks.get(tab) !== token || tab.path !== path || tab.revision !== revision || !state.tabs.includes(tab)) return;
+      Object.assign(tab, fields(tab.name, origin));
+      localizeOpenTabs(); notice(getActiveTab());
+    } catch (_) { /* Metadata failure cannot change an acknowledged save. */ }
+  }
+  function installSaveHook() {
+    if (!android() || saveHookInstalled || typeof commitDocumentSave !== 'function') return;
+    const commit = commitDocumentSave;
+    // This Android-only observer owns display metadata, never the save receipt.
+    commitDocumentSave = async function (...args) {
+      try { return await commit.apply(this, args); }
+      finally { try { void refresh(args[0]?.tab).catch(() => {}); } catch (_) {} }
+    };
+    saveHookInstalled = true;
+  }
+  window.addEventListener?.('readmd:android-origin-ready', () => {
+    if (!android()) return;
+    installSaveHook();
+    const refreshAll = () => { for (const tab of state.tabs || []) void refresh(tab); };
+    refreshAll();
+    // Page completion can precede the asynchronous session restore.
+    void Promise.resolve(window.__readmdSessionReady).then(refreshAll).catch(() => {});
+  });
   function notice(tab) {
+    const unknown = android() && tab?.copyOriginStatus === 'unknown';
     // Markdown may contain this same ID. Only this private reference owns UI.
-    if (!tab || tab.browserCopy !== true || tab.isVirtual || state.mode === 'welcome') { node?.remove(); node = null; return; }
+    if (!tab || (!unknown && tab.browserCopy !== true) || tab.isVirtual || state.mode === 'welcome') { node?.remove(); node = null; return; }
     const column = $('document-column');
     if (!column) return;
     if (!node) {
@@ -2150,11 +2196,13 @@ window.ReadMDFileCopy = (() => {
         color: 'var(--fg)', background: 'var(--bg2)', borderBottom: '1px solid var(--border)' });
     }
     if (node.parentNode !== column) column.prepend(node);
-    node.textContent = chinese()
+    node.textContent = unknown ? (chinese()
+      ? '来源未确认：无法确认这是导入副本；保存仅写入当前打开的文件，不代表会写回系统文件选择器中的原文件。'
+      : 'Origin unconfirmed: this file cannot be confirmed as an imported copy. Saving writes only the currently open file; it does not confirm write-back to the original selected system file.') : chinese()
       ? `${label()}：保存只修改此副本，不会写回原文件。`
       : `${label()}: saving changes only this copy, not the original file.`;
   }
-  return { title, notice };
+  return { title, notice, checkNative, fields, refresh };
 })();
 
 function getActiveTab() {
@@ -2226,8 +2274,9 @@ function revealTabInTrack(container, tab) {
 function localizeOpenTabs() {
   const t = (key, params) => window.i18n ? window.i18n.t(key, params) : key;
   const tabs = new Map((state.tabs || []).map(tab => [tab.id, tab]));
-  for (const tab of tabs.values()) if (tab.browserCopy === true) {
-    tab.title = window.ReadMDFileCopy.title(tab.name || t('tabs.untitled'), true);
+  const marked = tab => tab?.browserCopy === true || (window.READMD_ANDROID === true && tab?.copyOriginStatus);
+  for (const tab of tabs.values()) if (marked(tab)) {
+    tab.title = window.ReadMDFileCopy.title(tab.name || t('tabs.untitled'), tab.browserCopy, tab.copyOriginStatus);
   }
   for (const row of document.querySelectorAll('#doc-tabs-bar .tab-item')) {
     const tab = tabs.get(row.dataset.tabId); if (!tab) continue;
@@ -2237,16 +2286,17 @@ function localizeOpenTabs() {
     const reason = tab.externalChanged ? t('toast.saveConflict') : tab.isDirty ? t('tabs.dirty') : '';
     const dot = row.querySelector('.tab-dirty'); if (dot) dot.title = reason;
     if (reason) row.setAttribute('aria-description', reason); else row.removeAttribute('aria-description');
-    if ((tab.browserCopy === true || !tab.title && !tab.name) && !row.querySelector('.tab-title-input')) {
+    if ((marked(tab) || !tab.title && !tab.name) && !row.querySelector('.tab-title-input')) {
       const title = row.querySelector('.tab-title'); if (title) title.textContent = tab.title || t('tabs.untitled');
     }
   }
   for (const row of document.querySelectorAll('#doc-tabs-dropdown .doc-tabs-dropdown-item')) {
     const tab = tabs.get(row.dataset.tabId), label = row.querySelector('span');
-    if (tab?.browserCopy === true && label) label.textContent = tab.title + (tab.isDirty ? ' •' : '');
+    if (marked(tab) && label) label.textContent = tab.title + (tab.isDirty ? ' •' : '');
   }
   const active = getActiveTab();
-  if (active?.browserCopy === true && state.mode !== 'welcome') {
+  if (marked(active) && state.mode !== 'welcome') {
+    state.browserCopy = active.browserCopy === true;
     state.sourceName = active.title;
     document.title = active.title + ' - ReadMD';
     if (typeof setFileTitle === 'function') setFileTitle(active.title, !active.isVirtual && hasPy, active.path);
@@ -3723,7 +3773,10 @@ async function closeAllTabs() {
                 mode: 'unavailable', source: 'file', title: window.ReadMDFileCopy.title(descriptor.name, descriptor.browserCopy), content: null, original: null, fixed: null,
                 isDirty: false, isVirtual: false, _restoreUnavailable: { status: unavailableStatus } };
             }
-            return recoveredTab(descriptor, file, draft, receipt, pending);
+            const tab = recoveredTab(descriptor, file, draft, receipt, pending);
+            const origin = await window.ReadMDFileCopy.checkNative(file?.path);
+            if (origin) Object.assign(tab, window.ReadMDFileCopy.fields(tab.name, origin));
+            return tab;
           }));
           if (!untouched()) return;
           restored.push(...group.filter(Boolean));
@@ -8389,20 +8442,24 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         { assets: d.assets, originPath: d.path, _lifecycleOwner }, _sessionQueued);
       return;
     }
-    const isBrowserCopy = browserCopy === null
+    const copyOrigin = await window.ReadMDFileCopy?.checkNative(d.path);
+    if (blocked()) { setProgress(0); return defer(); }
+    if (!isDocumentLoadCurrent(loadEpoch) || !refreshAllowed()) return;
+    const isBrowserCopy = copyOrigin ? copyOrigin === 'copy' : browserCopy === null
       ? (existingTab ? existingTab.browserCopy === true : false)
       : browserCopy === true;
     const fileFields = {
       mode: 'file',
       source: 'file',
       browserCopy: isBrowserCopy,
+      ...(copyOrigin ? { copyOriginStatus: copyOrigin } : {}),
       path: d.path,
       dir: d.dir,
       name: d.name,
       content: d.content,
       original: d.original != null ? d.original : d.content,
       fixed: d.content,
-      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
+      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy, copyOrigin) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
       fixes: d.fix_details ?? d.fixes ?? [],
       stats: d.stats || {},
       size: d.size,

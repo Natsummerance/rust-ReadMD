@@ -219,20 +219,24 @@ async function loadFile(path, { force = false, browserCopy = null, discardConfir
         { assets: d.assets, originPath: d.path, _lifecycleOwner }, _sessionQueued);
       return;
     }
-    const isBrowserCopy = browserCopy === null
+    const copyOrigin = await window.ReadMDFileCopy?.checkNative(d.path);
+    if (blocked()) { setProgress(0); return defer(); }
+    if (!isDocumentLoadCurrent(loadEpoch) || !refreshAllowed()) return;
+    const isBrowserCopy = copyOrigin ? copyOrigin === 'copy' : browserCopy === null
       ? (existingTab ? existingTab.browserCopy === true : false)
       : browserCopy === true;
     const fileFields = {
       mode: 'file',
       source: 'file',
       browserCopy: isBrowserCopy,
+      ...(copyOrigin ? { copyOriginStatus: copyOrigin } : {}),
       path: d.path,
       dir: d.dir,
       name: d.name,
       content: d.content,
       original: d.original != null ? d.original : d.content,
       fixed: d.content,
-      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
+      title: window.ReadMDFileCopy?.title(d.name, isBrowserCopy, copyOrigin) || (isBrowserCopy ? `${d.name} (${_t('app.browserCopy') || 'browser copy'})` : d.name),
       fixes: d.fix_details ?? d.fixes ?? [],
       stats: d.stats || {},
       size: d.size,

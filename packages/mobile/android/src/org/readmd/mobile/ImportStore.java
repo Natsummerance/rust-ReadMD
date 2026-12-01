@@ -15,6 +15,16 @@ final class ImportStore {
     static final long MAX_BYTES = 32L * 1024 * 1024;
     private ImportStore() {}
 
+    static Path copyRegistered(InputStream source, String name, Path directory, OriginRegistry origins) throws IOException {
+        Path completed = copy(source, name, directory);
+        // A registry failure must not erase completed user data or claim a successful registered import.
+        try { origins.registerImportedCopy(completed); }
+        catch (IOException | RuntimeException failure) {
+            throw new IOException("无法持久确认副本来源；已完成的导入数据仍保留，请检查存储后重试", failure);
+        }
+        return completed;
+    }
+
     static String checkedName(String name) throws IOException {
         if (name == null || name.isEmpty() || name.length() > 180
                 || name.equals(".") || name.equals("..") || name.startsWith(".")

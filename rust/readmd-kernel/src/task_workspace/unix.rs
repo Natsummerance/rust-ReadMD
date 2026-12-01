@@ -373,6 +373,18 @@ pub(super) fn remove_identified(
     )
 }
 
+/// Upload rollback binds the originally opened parent as well as the child.
+/// A fresh path lookup must not adopt a replacement directory containing an
+/// alias of the old object. Reuse the existing quarantine/no-replace removal.
+pub(super) fn remove_empty_upload_directory(path: &Path, identity: &Identity, parent_identity: &Identity) -> io::Result<bool> {
+    let parent = match Directory::open(path.parent().ok_or_else(invalid)?) {
+        Ok(parent) => parent,
+        Err(_) => return Ok(false),
+    };
+    if parent.identity() != parent_identity { return Ok(false); }
+    remove_at(&parent, path.file_name().ok_or_else(invalid)?, std::slice::from_ref(identity), &Kind::Directory, &mut |_, _, _| Ok(()))
+}
+
 pub(super) fn reclaim_work(record: &Record) -> io::Result<bool> {
     if !record.finished || !record.refs.is_empty() || !record.resources.is_empty() {
         return Ok(false);
