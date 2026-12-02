@@ -84,11 +84,14 @@ public final class ExportStoreCheck {
                 check(true, "HTML/HTM artifact bypasses Markdown gate");
             }
             verifyEpub(directory, epubFixture());
-            if (args.length > 1) verifyEpub(directory, Files.readAllBytes(Paths.get(args[1])));
+            if (args.length > 1 && !"--docx".equals(args[1])) verifyEpub(directory, Files.readAllBytes(Paths.get(args[1])));
             check(entries(directory) == 1, "EPUB success, corruption and cancellation clean private snapshots");
             verifyZip(directory, zipFixture());
-            if (args.length > 2) verifyZip(directory, Files.readAllBytes(Paths.get(args[2])));
+            if (args.length > 2 && !"--docx".equals(args[1])) verifyZip(directory, Files.readAllBytes(Paths.get(args[2])));
             check(entries(directory) == 1, "ZIP success, corruption and cancellation clean only private snapshots");
+            verifyDocx(directory, docxFixture());
+            if (args.length > 2 && "--docx".equals(args[1])) verifyDocx(directory, Files.readAllBytes(Paths.get(args[2])));
+            check(entries(directory) == 1, "DOCX verification and cancellation clean only private snapshots");
             for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", "../escape.zip", "a/b.zip", "a\\b.ZIP", ".hidden.zip", "file:///copy.zip", "copy.zip.exe", "copy.zip\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
             }
@@ -204,6 +207,42 @@ public final class ExportStoreCheck {
             rejects(() -> store.verify(new ByteArrayInputStream(polluted.toByteArray()), () -> true), "changed staging and target cannot redefine sealed ZIP digest");
             check(Arrays.equals(zip, original), "native ZIP save does not change source bytes");
         }
+    }
+
+    private static void verifyDocx(Path directory, byte[] docx) throws Exception {
+        check("application/vnd.openxmlformats-officedocument.wordprocessingml.document".equals(ExportStore.mimeType("文字.DOCX")), "DOCX has the exact native Word MIME");
+        try (ExportStore store = new ExportStore(directory, "冻结文档.docx", docx.length)) {
+            int chunks = 0;
+            for (int at = 0; at < docx.length; at += ExportStore.CHUNK_BYTES)
+                store.append(chunks++, encode(Arrays.copyOfRange(docx, at, Math.min(docx.length, at + ExportStore.CHUNK_BYTES))));
+            store.seal(chunks);
+            store.requireStandalone(source -> { throw new AssertionError("DOCX is a sealed binary artifact, not Markdown"); }, () -> true);
+            rejects(() -> store.requireStandalone(source -> {}, () -> false), "canceled DOCX cannot enter the picker");
+            ByteArrayOutputStream copied = new ByteArrayOutputStream(); store.copyTo(copied, () -> true);
+            store.verify(new ByteArrayInputStream(copied.toByteArray()), () -> true);
+            check(Arrays.equals(docx, copied.toByteArray()), "DOCX writer bytes reach target unchanged");
+            byte[] corrupt = docx.clone(); corrupt[corrupt.length / 2] ^= 1;
+            rejects(() -> store.verify(new ByteArrayInputStream(corrupt), () -> true), "corrupt DOCX readback cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(docx, docx.length - 1)), () -> true), "truncated DOCX cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(docx), () -> false), "canceled DOCX readback cannot be acknowledged");
+            ByteArrayOutputStream canceled = new ByteArrayOutputStream();
+            rejects(() -> store.copyTo(canceled, () -> false), "canceled DOCX cannot write target bytes");
+            check(canceled.size() == 0, "DOCX cancellation precedes the first target write");
+        }
+    }
+
+    private static byte[] docxFixture() throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            for (String[] part : new String[][] {
+                {"[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"},
+                {"_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"},
+                {"word/document.xml", "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Frozen Word</w:t></w:r></w:p></w:body></w:document>"}
+            }) {
+                zip.putNextEntry(new ZipEntry(part[0])); zip.write(part[1].getBytes(StandardCharsets.UTF_8)); zip.closeEntry();
+            }
+        }
+        return output.toByteArray();
     }
 
     private static byte[] zipFixture() throws IOException {

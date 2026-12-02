@@ -33520,11 +33520,11 @@ function keepPreviewPage(page, result) {
 function renderNativeExportCapabilityRequired(generation) {
   const missing = nativeExportPreview.missingCapability;
   if (!missing) return;
-  const mobilePdfPreview = window.READMD_MOBILE === true && state.export.fmt === 'pdf' && missing.id === 'pdfium';
+  const mobilePdfPreview = window.READMD_MOBILE === true && ['pdf', 'docx'].includes(state.export.fmt) && missing.id === 'pdfium';
   const mutable = window.ReadMDCapabilities?.canManagePacks?.() ?? (window.READMD_MOBILE !== true);
   const installUnavailable = window.ReadMDCapabilities?.installUnavailableMessage?.() || _t('error.capability_install_unavailable');
-  const messageText = mobilePdfPreview ? _t('export.pdfPreviewUnavailable') +
-    (typeof window.ReadMDNativeSaveDocument === 'function' ? ' ' + _t('export.pdfSaveWithoutPreview') : '') : !mutable
+  const messageText = mobilePdfPreview ? _t(state.export.fmt === 'docx' ? 'export.docxPreviewUnavailable' : 'export.pdfPreviewUnavailable') +
+    (typeof window.ReadMDNativeSaveDocument === 'function' ? ' ' + _t(state.export.fmt === 'docx' ? 'export.docxSaveWithoutPreview' : 'export.pdfSaveWithoutPreview') : '') : !mutable
       ? (missing.id === 'fonts' ? _t('capability.fontsMissing') + ' ' : '') + installUnavailable : _t('error.' + missing.code);
   const card = $('export-preview-card');
   let status = $('export-preview-capability');
@@ -33539,7 +33539,7 @@ function renderNativeExportCapabilityRequired(generation) {
     host.replaceChildren(); host.setAttribute('aria-busy', 'false');
     const message = document.createElement('p'); message.textContent = messageText;
     host.append(message);
-    // Mobile PDF generation does not need the desktop page-image renderer.
+    // PDF/DOCX generation does not need the desktop page-image renderer.
     // Keep the system export action available without offering an unsupported pack.
     if (mobilePdfPreview || !mutable) continue;
     const install = document.createElement('button'); install.type = 'button'; install.className = 'tb-btn'; install.textContent = _t('capability.installContinue');
@@ -34887,7 +34887,7 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
   try {
     const current = () => epoch === exportOpenEpoch && state.export.fmt === format;
     if (!current()) return { ok: false, canceled: true };
-    if (!['pdf', 'html', 'epub'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
+    if (!['pdf', 'html', 'epub', 'docx', 'pptx'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
     if (typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
     let data;
     // Every format requires a frozen, non-committing artifact receipt. A PDF
@@ -34896,13 +34896,13 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
     if (data.canceled === true) return { ok: false, canceled: true };
     const limit = 32 * 1024 * 1024;
-    const encoded = data.bytes_base64, mime = { pdf: 'application/pdf', html: 'text/html;charset=utf-8', epub: 'application/epub+zip' }[format];
+    const encoded = data.bytes_base64, mime = { pdf: 'application/pdf', html: 'text/html;charset=utf-8', epub: 'application/epub+zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }[format];
     if (data.ok !== true || data.format !== format || typeof encoded !== 'string' || !encoded.length
         || typeof data.snapshot_id !== 'string' || !data.snapshot_id || data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== mime
         || data.exported_copy !== true || data.artifact_only !== true || !Number.isSafeInteger(data.size) || data.size < 1
         || !/^[a-f0-9]{64}$/.test(data.sha256 || '')
         || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)
-        || format === 'epub' && data.mode !== 'artifact') throw exportSnapshotFailure('export_snapshot_output_unverified');
+        || ['epub', 'docx', 'pptx'].includes(format) && data.mode !== 'artifact') throw exportSnapshotFailure('export_snapshot_output_unverified');
     if (data.size > limit) throw exportSnapshotFailure('review_budget');
     if (encoded.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
     if (encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -34912,6 +34912,11 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     if (format === 'pdf' && !binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const bytes = Uint8Array.from(binary, value => value.charCodeAt(0));
     if (format === 'epub' && !mobileEpubSignature(bytes)) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    if (['docx', 'pptx'].includes(format)) {
+      const end = bytes.length - 22;
+      if (end < 4 || bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4 ||
+          bytes[end] !== 80 || bytes[end + 1] !== 75 || bytes[end + 2] !== 5 || bytes[end + 3] !== 6) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    }
     if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
     if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -34968,7 +34973,7 @@ function runExport() {
 
 async function runExportOnce(taskId, task = null) {
   const fmt = state.export.fmt;
-  if (window.READMD_MOBILE === true && !['pdf', 'html', 'epub'].includes(fmt)) {
+  if (window.READMD_MOBILE === true && !['pdf', 'html', 'epub', 'docx', 'pptx'].includes(fmt)) {
     const message = i18n.t('export.mobileFormatUnavailable');
     const result = $('export-result');
     if (result) { result.textContent = message; result.className = 'export-result err'; result.title = message; }
@@ -34977,7 +34982,8 @@ async function runExportOnce(taskId, task = null) {
   }
   if (!validateEpubNumericControls(true)) return false;
   if(window.ReadMDPublication?.lineSpacing.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.tracking.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.baseline.validateExport($('export-opts'),true)===false)return false;
-  const mobileCopy = ['pdf', 'html', 'epub'].includes(fmt) && window.READMD_MOBILE === true;
+  const mobileCopy = ['pdf', 'html', 'epub', 'docx', 'pptx'].includes(fmt) && window.READMD_MOBILE === true;
+  const nativePublicationCopy = fmt === 'docx' || mobileCopy && fmt === 'pptx';
   const mobileEpoch = exportOpenEpoch;
   const mobileCurrent = () => mobileEpoch === exportOpenEpoch && state.export.fmt === fmt;
   const layoutFormat = imageExport(fmt) ? 'pdf' : fmt;
@@ -35023,7 +35029,7 @@ async function runExportOnce(taskId, task = null) {
     const epoch=exportOpenEpoch;
     if(!await window.ReadMDCapabilities.ensure(engineCapability)||epoch!==exportOpenEpoch){await discardPreparedExport(frozen);return false;}
   }
-  if((layoutFormat==='pdf'||(fmt==='docx'&&frozen))&&!await ReadMDCapabilities.ensurePublication(content,fmt==='docx'?snapshotPublicationOptions(frozen,options):options,layoutFormat)){await discardPreparedExport(frozen);return false;}
+  if((layoutFormat==='pdf'||(nativePublicationCopy&&frozen))&&!await ReadMDCapabilities.ensurePublication(content,nativePublicationCopy?snapshotPublicationOptions(frozen,options):options,layoutFormat)){await discardPreparedExport(frozen);return false;}
   busy(true);
   let r = null;
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
@@ -35040,7 +35046,7 @@ async function runExportOnce(taskId, task = null) {
       // Rendered labels can introduce CJK glyphs absent from the diagram
       // source. Install against the frozen SVGs, then bind missing fonts on
       // this same snapshot before committing its output.
-      if ((layoutFormat === 'pdf' || fmt === 'docx') && !await ReadMDCapabilities.ensurePublication(content, fmt === 'docx' ? snapshotPublicationOptions(frozen, options) : options, layoutFormat)) {
+      if ((layoutFormat === 'pdf' || nativePublicationCopy) && !await ReadMDCapabilities.ensurePublication(content, nativePublicationCopy ? snapshotPublicationOptions(frozen, options) : options, layoutFormat)) {
         await discardPreparedExport(frozen); busy(false); return false;
       }
       await bindSnapshotRuntime(frozen);

@@ -2013,15 +2013,14 @@ pub(crate) fn epub_build_entries(
             let (base,license)=match family.as_str(){"ReadMD Sans SC"=>(&resources.sans,"NotoSansSC-OFL.txt"),"ReadMD Serif SC"=>(&resources.serif,"NotoSerifSC-OFL.txt"),_=>continue};
             let path=if bold{base.with_file_name(base.file_name().ok_or("publication_fonts_unavailable")?.to_string_lossy().replace("-Regular","-Bold"))}else{base.clone()};
             let name=path.file_name().and_then(|v|v.to_str()).ok_or("publication_fonts_unavailable")?;
-            let bytes=fs::read(&path).map_err(|_|"publication_fonts_unavailable")?;
+            let bytes=resources.read_file(&format!("fonts/{name}")).map_err(|_|"publication_fonts_unavailable")?;
             let face=ttf_parser::Face::parse(&bytes,0).map_err(|_|"publication_fonts_unavailable")?;
             if matches!(face.permissions(),Some(ttf_parser::Permissions::Restricted)){return Err("publication_fonts_unavailable".into());}
             custom_css.push_str(&format!("\n@font-face{{font-family:'{family}';font-weight:{};font-style:normal;src:url('fonts/{name}') format('truetype')}}\n",if bold{700}else{400}));
-            drop(face);math_font_entries.push((format!("fonts/{name}"),"font/ttf".into(),bytes));
+            drop(face);math_font_entries.push((format!("fonts/{name}"),"font/ttf".into(),bytes.as_ref().clone()));
             if licenses.insert(license){
-                let root=base.parent().and_then(|v|v.parent()).ok_or("publication_fonts_unavailable")?;
-                let bytes=fs::read(root.join("licenses").join(license)).map_err(|_|"publication_fonts_unavailable")?;
-                math_font_entries.push((format!("fonts/{license}"),"text/plain".into(),bytes));
+                let bytes=resources.read_file(&format!("licenses/{license}")).map_err(|_|"publication_fonts_unavailable")?;
+                math_font_entries.push((format!("fonts/{license}"),"text/plain".into(),bytes.as_ref().clone()));
             }
         }
     }

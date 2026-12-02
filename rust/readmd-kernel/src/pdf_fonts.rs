@@ -42,17 +42,22 @@ pub struct FontSource {
     pub path: PathBuf,
     pub index: u32,
     builtin: Option<BuiltinFont>,
+    verified: Option<Arc<Vec<u8>>>,
 }
 
 impl FontSource {
     fn new(p: impl Into<PathBuf>, index: u32) -> Self {
-        FontSource { path: p.into(), index, builtin:None }
+        FontSource { path: p.into(), index, builtin:None, verified:None }
     }
 }
 
 /// Regular and bold files from the active profile's verified font pack.
 pub fn cjk_candidates(family: &str) -> (Vec<FontSource>, Vec<FontSource>) {
     let Some(resources)=crate::publication_fonts::current()else{return (vec![],vec![]);};
+    if let Some(files)=&resources.frozen{
+        let source=|bold|FontSource{path:resources.face_path(family,bold),index:0,builtin:None,verified:Some(files.face(family,bold))};
+        return (vec![source(false)],vec![source(true)]);
+    }
     let regular=if crate::publication_fonts::family(family)=="ReadMD Serif SC"{resources.serif.clone()}else{resources.sans.clone()};
     let bold=regular.with_file_name(regular.file_name().unwrap_or_default().to_string_lossy().replace("-Regular","-Bold"));
     (vec![FontSource::new(regular,0)],vec![FontSource::new(bold,0)])
@@ -60,11 +65,11 @@ pub fn cjk_candidates(family: &str) -> (Vec<FontSource>, Vec<FontSource>) {
 
 /// Core symbols require neither an installed font pack nor a host font.
 pub fn symbol_candidates() -> Vec<FontSource> {
-    vec![FontSource{path:PathBuf::new(),index:0,builtin:Some(BuiltinFont::Math)}]
+    vec![FontSource{path:PathBuf::new(),index:0,builtin:Some(BuiltinFont::Math),verified:None}]
 }
 
 fn core_fallback_candidates() -> Vec<FontSource> {
-    vec![FontSource{path:PathBuf::new(),index:0,builtin:Some(BuiltinFont::Fallback)}]
+    vec![FontSource{path:PathBuf::new(),index:0,builtin:Some(BuiltinFont::Fallback),verified:None}]
 }
 
 // ------------------------------------------------------------------ slots
@@ -117,12 +122,11 @@ impl Slot {
 }
 
 fn load(src: &FontSource) -> Option<Loaded> {
-    let data = match src.builtin {
+    let data = if let Some(bytes)=&src.verified{bytes.clone()}else{Arc::new(match src.builtin {
         Some(BuiltinFont::Math) => crate::publication_fonts::MATH.to_vec(),
         Some(BuiltinFont::Fallback) => CORE_FALLBACK_BYTES.to_vec(),
         None => std::fs::read(&src.path).ok()?,
-    };
-    let data = Arc::new(data);
+    })};
     let face = ttf_parser::Face::parse(&data, src.index).ok()?;
     let raw = face.raw_face();
     if raw.table(Tag::from_bytes(b"glyf")).is_none() || raw.table(Tag::from_bytes(b"loca")).is_none() {

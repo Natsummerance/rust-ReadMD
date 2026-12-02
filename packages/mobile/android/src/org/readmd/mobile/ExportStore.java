@@ -45,8 +45,8 @@ final class ExportStore implements AutoCloseable {
         if (name == null || name.isEmpty() || name.length() > 180 || name.startsWith(".")
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf|html|htm|epub|zip)")) {
-            throw new IOException("另存文件名无效，只支持 Markdown、TXT、PDF、HTML、EPUB 和 ZIP 文件");
+                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf|html|htm|epub|zip|docx|pptx)")) {
+            throw new IOException("另存文件名无效，只支持 Markdown、TXT、PDF、HTML、EPUB、ZIP、DOCX 和 PPTX 文件");
         }
         return name;
     }
@@ -56,6 +56,8 @@ final class ExportStore implements AutoCloseable {
         if (lower.endsWith(".pdf")) return "application/pdf";
         if (lower.endsWith(".epub")) return "application/epub+zip";
         if (lower.endsWith(".zip")) return "application/zip";
+        if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lower.endsWith(".pptx")) return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         return lower.endsWith(".txt") ? "text/plain" : "text/markdown";
     }
@@ -84,14 +86,16 @@ final class ExportStore implements AutoCloseable {
 
     /** A bare Markdown/TXT artifact cannot transport relative image files.
      * Inspect only this sealed native snapshot, never a JS path or current editor.
-     * HTML/PDF/EPUB/ZIP are frozen artifacts and do not use this Markdown gate.
+     * HTML/PDF/EPUB/ZIP/DOCX/PPTX are frozen artifacts and do not use this Markdown gate.
      * In particular, ZIP is opaque bytes here, never an archive to extract. */
     void requireStandalone(StandaloneCheck check, BooleanSupplier permitted) throws IOException {
         if (!sealed) throw new IOException("另存数据未完整传输");
         if (!permitted.getAsBoolean()) throw new IOException("另存任务已取消");
         String type = mimeType(name);
         if ("application/pdf".equals(type) || "text/html".equals(type)
-                || "application/epub+zip".equals(type) || "application/zip".equals(type)) return;
+                || "application/epub+zip".equals(type) || "application/zip".equals(type)
+                || "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equals(type)
+                || "application/vnd.openxmlformats-officedocument.presentationml.presentation".equals(type)) return;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         MessageDigest actual = sha256();
         try (InputStream input = Files.newInputStream(partial)) {

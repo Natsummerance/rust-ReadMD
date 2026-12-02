@@ -27,8 +27,9 @@ if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed | grep 
     echo "Missing Rust target: aarch64-linux-android" >&2; missing=1
 fi
 if test "$missing" -ne 0; then exit 2; fi
+node "$repo/tools/stage-mobile-publication-fonts.mjs" --check
 if test "${1:-}" = --check; then
-    echo "Android prerequisites ready: API $platform, build-tools $tools_version, NDK $ndk_version, arm64-v8a"
+    echo "Android prerequisites ready: API $platform, build-tools $tools_version, NDK $ndk_version, arm64-v8a, locked publication fonts"
     exit 0
 fi
 if test "$#" -ne 0; then echo "Usage: $0 [--check]" >&2; exit 2; fi
@@ -58,6 +59,7 @@ cargo rustc --manifest-path "$repo/rust/Cargo.toml" --locked --offline -p readmd
     -Wl,-soname,libreadmd_mobile.so -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,--no-undefined \
     -Wl,-z,max-page-size=16384 -ldl -llog -landroid -lm -o "$staging/lib/arm64-v8a/libreadmd_mobile.so"
 node "$project/scripts/stage-web-assets.mjs" "$staging/assets"
+node "$repo/tools/stage-mobile-publication-fonts.mjs" --output "$staging/assets/web"
 tools="$sdk/build-tools/$tools_version"
 "$tools/aapt2" compile --dir "$project/res" -o "$build/compiled-res.zip"
 "$tools/aapt2" link -o "$build/resources.apk" --manifest "$project/AndroidManifest.xml" \

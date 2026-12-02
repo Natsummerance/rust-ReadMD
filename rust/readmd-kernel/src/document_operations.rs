@@ -226,6 +226,12 @@ impl ObservedFile {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+    /// Transfer an already observed byte set without copying it. Identity and
+    /// policy verification remain the caller's responsibility; path/file
+    /// anchors are released when the remainder of this observation drops.
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Info {

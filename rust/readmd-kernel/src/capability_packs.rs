@@ -21,6 +21,7 @@ mod legacy;
 mod history;
 mod paths;
 mod space;
+mod bundled_fonts;
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod space_volume_tests;
 #[cfg(test)]
@@ -194,6 +195,11 @@ pub(crate) fn runtime_revision_checked(data:&Path,assets:&Path,id:&str,check:&(d
     check()?;
     let selected = spec(id)?;
     let expected = lock_for(assets, selected)?;
+    if bundled_fonts::directory(assets,id)?.is_some() {
+        let _lease=lease_checked(data,assets,id,check)?;
+        check()?;
+        return Ok(hash(&serde_json::to_vec(&expected).map_err(|_|error())?));
+    }
     prepare_legacy_access(data, assets, selected, &expected, check)?;
     check()?;
     let _process=crate::capability_process::try_acquire(data,id,crate::capability_process::Mode::Shared)?
@@ -510,7 +516,8 @@ fn lease_key(data: &Path, selected: Spec) -> PathBuf {
 pub(crate) struct ResourceLease {
     pub directory: PathBuf,
     key: PathBuf,
-    _process:crate::capability_process::Guard,
+    _process:Option<crate::capability_process::Guard>,
+    frozen:Option<Arc<crate::publication_fonts::FrozenFiles>>,
 }
 impl Drop for ResourceLease {
     fn drop(&mut self) {
@@ -536,6 +543,9 @@ pub(crate) fn lease_reserved<T>(data: &Path, assets: &Path, id: &str, check: &(d
     // files or taking a worker slot. This is immutable configuration, not the
     // installed runtime; runtime paths are still checked under the lease.
     let expected = lock_for(assets, selected)?;
+    if let Some(directory)=bundled_fonts::directory(assets,id)? {
+        return bundled_fonts::pin(data,directory,&expected,check,reserve);
+    }
     let (_guard,process)=loop {
         let guard=resource_guard_checked(check)?;
         check()?;
@@ -585,7 +595,7 @@ pub(crate) fn lease_reserved<T>(data: &Path, assets: &Path, id: &str, check: &(d
         .unwrap_or_else(|e| e.into_inner())
         .entry(key.clone())
         .or_default() += 1;
-    let lease = ResourceLease { directory, key, _process:process };
+    let lease = ResourceLease { directory, key, _process:Some(process), frozen:None };
     // Pin before releasing the install guard, including during validation.
     // Uninstall/repair see this temporary lease and must refuse. Hashing may
     // then run concurrently instead of serializing entire large runtimes.
@@ -751,7 +761,11 @@ pub(crate) fn leased_font_resources_checked(data:&Path,assets:&Path,check:&(dyn 
         fingerprint: hash(
             &serde_json::to_vec(&expected).map_err(|_|error())?,
         ),
+        frozen:lease.frozen.clone(),
     },lease))
+}
+pub(crate) fn has_bundled_fonts(assets:&Path)->ApiResult<bool> {
+    Ok(bundled_fonts::directory(assets,"fonts")?.is_some())
 }
 /// Keep the same verified pack pinned while its worker and library are used.
 pub(crate) struct PdfiumResources {
@@ -797,6 +811,11 @@ fn probe_installed(id: &str, directory: &Path, data: &Path, assets: &Path, lock:
     probe(id, directory, data)
 }
 pub(crate) fn ready(app: &Arc<App>, id: &str) -> bool {
+    match bundled_fonts::directory(&app.paths.assets_dir,id) {
+        Ok(Some(_))=>return lease_checked(&app.paths.data_dir,&app.paths.assets_dir,id,&||Ok(())).is_ok(),
+        Err(_)=>return false,
+        Ok(None)=>(),
+    }
     let guard = resource_guard();
     let Ok(Some(process))=crate::capability_process::try_acquire(&app.paths.data_dir,id,crate::capability_process::Mode::Exclusive) else { return false; };
     if local_busy_code(app, id).is_some() {
@@ -1104,6 +1123,9 @@ fn operate(
 ) -> ApiResult<Response> {
     let action = v["action"].as_str().unwrap_or("status");
     if action!="status" { crate::capability_process::require_managed_mutation()?; }
+    if action=="status" {
+        if let Some(response)=bundled_fonts::status(app,v["id"].as_str().unwrap_or(ID),&||hooks.check())? { return Ok(response); }
+    }
     #[cfg(target_os = "macos")]
     if action == "status" && v["id"] == "ocr" {
         let native = crate::ocr_portable::with_paths(&app.paths, || {

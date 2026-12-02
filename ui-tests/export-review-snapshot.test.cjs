@@ -11,6 +11,12 @@ const clone = value => JSON.parse(JSON.stringify(value));
 function barrier() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const mobilePdfBytes = Buffer.from('%PDF-1.7\n%\xff\x80\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n', 'latin1');
 const mobileHtmlBytes = Buffer.from('<!doctype html><html><body>中文</body></html>', 'utf8');
+const mobileDocxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const mobilePptxMime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+// Minimal ZIP/OPC slide package for the frontend transport contract.
+const mobilePptxBytes = Buffer.from('UEsDBBQAAAAIAAAAgl1Magnj0QAAAP0BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbK1RvU7DQAx+lejWqnHpwICaLsBKGXgB6+I0J+7HOrtVeXuctEiACixMlv39St68vDFJc0oxS+dGVb4DED9SQmkLUzZkKDWh2lr3wOhfcU+wXq1uwZeslHWpk4fbbh5owEPU5vFkZwkld65SFNfcn4lTVueQOQaPajgcc/8tZXlJaE05c2QMLAsjOLiaMCE/B1x0uyPVGnpqnrHqEyZjAbMCVxLTzdz2d6crVcswBE998YdkkvazWYpf1jZhyIs/yki0o5zHzX+3mV0/GsD89e07UEsDBBQAAAAIAAAAgl0vm14oigAAAPUAAAALAAAAX3JlbHMvLnJlbHONzz0OwjAMBeCrVDlAXRgYUJKJpSvqBaLU+RFNYiVGgtsTMRXEwOjnp8+yvOJmOJbcQqQ2PNKWmxKBmc4AzQZMpo2FMPeNKzUZ7mP1QMbejEc4TtMJ6t4QWu7NYV6VqPN6EMPyJPzHLs5Fi5di7wkz/zjx1eiyqR5ZCSIGqth6+G6PXRagJXx8qV9QSwMEFAAAAAgAAACCXU388AijAAAAEQEAABQAAABwcHQvcHJlc2VudGF0aW9uLnhtbI3PTQrCMBAF4KuEOYBpCy01NF25KbjzBCFJbSB/ZCJUT29qRQQ37uYx8z6YIbKYNGqfRTbBk9VZjyxyWHKOjFKUi3YCDyFqX3ZzSE7kEtOVfvecpU1VddQJ4+GNpH+QMM9G6lOQN1esHUnavlBcTEQYh8jQqkmdMX9mYhSHpu2AJLaNaVI10HGgP7eXB5Erh7qpjwWvgMg7h65v+y3sje9HxidQSwMEFAAAAAgAAACCXTZJoZWIAAAA6QAAAB8AAABwcHQvX3JlbHMvcHJlc2VudGF0aW9uLnhtbC5yZWxzjc89CgIxEAXgqyw5wM6uhYUkqWy2FS8QkskP5o9MBL29QSxWsLB88+AbHr9gVD2UTD5Umh4pZhLM915PAKQ9JkVzqZhHY0tLqo/YHFSlb8ohHJblCG1vMMn35rQZwdpmVjZdnxX/sYu1QeO56HvC3H+8AIrB4ABVc9gFe8fPdZ2HxkBy+FomX1BLAwQUAAAACAAAAIJd6U9p/t0AAADJAQAAFQAAAHBwdC9zbGlkZXMvc2xpZGUxLnhtbI1RSW7DMAz8iqEHlGkOPQi2Dz20tyCA8wE1Yh0DWghSSJO8vpZsdT/0MlyGMxSolrQ421y8C6KpU6eUSAPI8YTeyF0kDDP3GtmbNJc8AjEKhmTSFIN3sN1sHsCbKajVxPzHxLJ5m8L4Td+3pI+DszkKHRgxZ+H8zDTQngu9O++5mWyn7lUTjMdOKViJdQwWUUngh3z8MiK0DP623lbrx2ivH/Z/elexVDJdsqhvjX6ZY2ka7SQN6eqwFJSBM6T+ieMNQyNusthC7mTkglRWVD9YHgyfl4F6LCg/2L8DUEsBAhQDFAAAAAgAAACCXUxqCePRAAAA/QEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACAAAAIJdL5teKIoAAAD1AAAACwAAAAAAAAAAAAAAgAECAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACAAAAIJdTfzwCKMAAAARAQAAFAAAAAAAAAAAAAAAgAG1AQAAcHB0L3ByZXNlbnRhdGlvbi54bWxQSwECFAMUAAAACAAAAIJdNkmhlYgAAADpAAAAHwAAAAAAAAAAAAAAgAGKAgAAcHB0L19yZWxzL3ByZXNlbnRhdGlvbi54bWwucmVsc1BLAQIUAxQAAAAIAAAAgl3pT2n+3QAAAMkBAAAVAAAAAAAAAAAAAACAAU8DAABwcHQvc2xpZGVzL3NsaWRlMS54bWxQSwUGAAAAAAUABQBMAQAAXwQAAAAA', 'base64');
+// Standard ZIP/OPC fixture; a QA override exercises real kernel writer bytes.
+const mobileDocxBytes = process.env.READMD_DOCX_ARTIFACT_QA_FILE ? fs.readFileSync(process.env.READMD_DOCX_ARTIFACT_QA_FILE) : Buffer.from('UEsDBBQAAAAIAKWdgl10JJxTuwAAAD4BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbJWQuQ7CMAyGX6XKiqgRAwNquwArMPACVuq2EbkUuxxvT8o1sDHa//FZrk73SFzcnPVcq0EkrgFYD+SQyxDJZ6ULyaHkMfUQUZ+xJ1guFivQwQt5mcvUoZpqSx2OVordLa/ZBF+rRJZVsXkZJ1atMEZrNErW4eLbH8r8TShz8unhwUSeZYOCpjpcKCXTUnHEJHt0uQ6uIbXQBj26jCgn41+80HVG0zc/tcUUNDEb3ztbfhWHxn/ugOfbmgdQSwMEFAAAAAgApZ2CXWF7L0OJAAAA8gAAAAsAAABfcmVscy8ucmVsc43POw4CIRAG4KsQDrCzWlgYoLLZ1ngBAsMjLo8MGPX2UlisxsJy5p98f0accdU9ltxCrI090pqb5KH3egRoJmDSbSoV80hcoaT7GMlD1eaqPcJ+ng9AW4MrsTXZYiWnxe44uzwr/mMX56LBUzG3hLn/qPi6GLImj13yeyEL9r2eBstBCfh4Ub0AUEsDBBQAAAAIAKWdgl2wolrnewAAAJ0AAAARAAAAd29yZC9kb2N1bWVudC54bWxFzjEOwjAMBdCrVD0ArhgYopAFxMrKGhLTVqrtyAkKcHqaMrC8L9v6km01UcKTkEv3ooWzqcd+KiUZgBwmJJ93kpDX20OUfFlHHaGKxqQSMOeZR1pgPwwHID9z72w1d4nvlqmhjeIuKh/k7nw93Sy0RVM30+avBP+H3BdQSwECFAMUAAAACAClnYJddCScU7sAAAA+AQAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUAxQAAAAIAKWdgl1hey9DiQAAAPIAAAALAAAAAAAAAAAAAACAAewAAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIAKWdgl2wolrnewAAAJ0AAAARAAAAAAAAAAAAAACAAZ4BAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAwADALkAAABIAgAAAAA=', 'base64');
 // A standard-library ZIP fixture (stored OCF mimetype, deflated XML/XHTML).
 // An optional QA path exercises production JS with the real kernel writer
 // artifact; Rust and zipfile verify the full ZIP/OPF/chapters/images.
@@ -105,11 +111,12 @@ async function fixture(settings = {}) {
       const prepared = frozen.get(body.snapshot_id); assert.ok(prepared);
       if (settings.holdPdfArtifact) { settings.holdPdfArtifact.entered.resolve(); await settings.holdPdfArtifact.release.promise; }
       if (settings.artifactFailure) return response({ ok: false, error_code: settings.artifactFailure }, false);
-      const pdf = prepared.format === 'pdf', epub = prepared.format === 'epub', bytes = epub ? (settings.epubBytes || mobileEpubBytes) : pdf ? mobilePdfBytes : mobileHtmlBytes;
-      return response({ ok: true, format: epub ? 'epub' : pdf ? 'pdf' : 'html', mime: epub ? 'application/epub+zip' : pdf ? 'application/pdf' : 'text/html;charset=utf-8', encoding: 'base64',
+      const pdf = prepared.format === 'pdf', epub = prepared.format === 'epub', docx = prepared.format === 'docx', pptx = prepared.format === 'pptx';
+      const bytes = pptx ? mobilePptxBytes : docx ? (settings.docxBytes || mobileDocxBytes) : epub ? (settings.epubBytes || mobileEpubBytes) : pdf ? mobilePdfBytes : mobileHtmlBytes;
+      return response({ ok: true, format: pptx ? 'pptx' : docx ? 'docx' : epub ? 'epub' : pdf ? 'pdf' : 'html', mime: pptx ? mobilePptxMime : docx ? mobileDocxMime : epub ? 'application/epub+zip' : pdf ? 'application/pdf' : 'text/html;charset=utf-8', encoding: 'base64',
         bytes_base64: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'),
         size: bytes.length, snapshot_id: body.snapshot_id, exported_copy: true, artifact_only: true,
-        ...(epub ? { mode: 'artifact', ...settings.epubArtifact } : pdf ? { mode: 'artifact', pages: 1, ...settings.pdfArtifact } : settings.htmlArtifact) });
+        ...(pptx ? { mode: 'artifact' } : docx ? { mode: 'artifact', ...settings.docxArtifact } : epub ? { mode: 'artifact', ...settings.epubArtifact } : pdf ? { mode: 'artifact', pages: 1, ...settings.pdfArtifact } : settings.htmlArtifact) });
     }
     if (body.action === 'figures') {
       const prepared = frozen.get(body.snapshot_id); assert.equal(prepared.runtime_ready, true);
@@ -542,7 +549,7 @@ function assertNoMobileReviewCommit(app) {
 for (const language of ['zh-CN', 'en', 'fr']) test('mobile formats without a system-save adapter stop before snapshot/consent with ' + language + ' fallback', async () => {
   const english = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n/en.json'), 'utf8'));
   const dictionary = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n', language + '.json'), 'utf8'));
-  for (const format of ['docx', 'tex', 'pptx', 'png', 'png-pages']) {
+  for (const format of ['tex', 'png', 'png-pages']) {
     const app = await fixture({ mobile: true, format });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/core/i18n.js'), 'utf8'), app.context);
     app.context.i18n = app.context.window.i18n;
@@ -672,6 +679,117 @@ test('mobile HTML exports verified frozen bytes as a copy and keeps the dirty dr
   assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
   assert.equal(app.nodes.get('export-result').className, 'export-result ok');
   assertNoMobileReviewCommit(app);
+});
+
+test('mobile DOCX uses a frozen Word artifact and no desktop chooser, PDF projection or inherited TeX engine', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'docx', options: { pdf: { engine: 'xelatex' } }, trackCapabilities: true });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  const saved = app.calls.find(call => call.url === 'mobile-save');
+  assert.deepEqual(saved.body, { name: 'A.docx', type: mobileDocxMime, size: mobileDocxBytes.length, bytes: mobileDocxBytes.toString('base64') });
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'artifact', 'discard']);
+  assert.equal(app.calls.some(call => call.url === '/api/export/preview' || call.url === 'capability'), false);
+  assert.ok(app.calls.findIndex(call => call.url === 'recovery') < app.calls.indexOf(saved));
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
+  assert.equal(app.nodes.get('export-result').className, 'export-result ok'); assertNoMobileReviewCommit(app);
+});
+
+test('mobile DOCX refuses frozen pending review instead of accepting it through a desktop export', async () => {
+  const app = await fixture({ mobile: true, format: 'docx', choice: 'export' }), before = clone(app.snapshot);
+  await app.run(); assert.deepEqual(app.snapshot, before);
+  assert.deepEqual(clone(app.choices[0].buttons.map(button => button.id)), ['review', 'cancel']);
+  assert.equal(app.calls.some(call => call.body.action === 'artifact' || call.url === 'mobile-save'), false); assertNoMobileReviewCommit(app);
+});
+
+test('mobile PPTX saves the frozen slide artifact with its preset after durable recovery and keeps draft/review', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pptx', cjk: true, requiredCapabilities: ['fonts'],
+    options: { pptxLayout: 'pptx-chrome', pdf: { engine: 'xelatex' } }, trackCapabilities: true });
+  app.tab.isDirty = true; app.tab.recoveryKey = 'slides-draft'; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  const saved = app.calls.find(call => call.url === 'mobile-save'); assert.ok(saved);
+  assert.deepEqual(saved.body, { name: 'A.pptx', type: mobilePptxMime, size: mobilePptxBytes.length, bytes: mobilePptxBytes.toString('base64') });
+  const prepared = app.calls.find(call => call.body.action === 'prepare');
+  assert.equal(prepared.body.format, 'pptx'); assert.equal(prepared.body.options.pptxLayout, 'pptx-chrome');
+  const artifact = app.calls.find(call => call.body.action === 'artifact'); assert.equal(artifact.body.snapshot_id, 'snapshot-1');
+  assert.ok(app.calls.findIndex(call => call.url === 'recovery') < app.calls.indexOf(saved));
+  assert.equal(app.calls.some(call => call.url === '/api/export/preview' || call.url === 'capability'), false);
+  assert.equal(app.calls.find(call => call.url === 'publication').body.options.pdf.engine, 'rust');
+  assert.equal(app.calls.at(-1).body.action, 'discard');
+  assert.equal(app.nodes.get('export-result').className, 'export-result ok');
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+});
+
+test('mobile PPTX refuses frozen pending review without opening the picker or accepting any change', async () => {
+  const app = await fixture({ mobile: true, format: 'pptx', choice: 'export' });
+  app.tab.isDirty = true; app.tab.recoveryKey = 'pending-slides'; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  assert.deepEqual(clone(app.choices[0].buttons.map(button => button.id)), ['review', 'cancel']);
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'discard']);
+  assert.equal(app.calls.some(call => call.body.action === 'artifact' || call.url === 'mobile-save'), false);
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+});
+
+test('mobile DOCX requires the complete frozen artifact envelope, valid ZIP framing, exact length and SHA', async () => {
+  const changed = Buffer.from(mobileDocxBytes); changed[changed.length / 2 | 0] ^= 1;
+  const notZip = Buffer.from('A preview image or PDF is not a Word file');
+  for (const docxArtifact of [
+    { snapshot_id: 'foreign' }, { format: 'pdf' }, { mime: 'application/zip' }, { mode: 'projection' }, { encoding: 'utf8' },
+    { exported_copy: false }, { artifact_only: false }, { size: mobileDocxBytes.length + 1 }, { sha256: '0'.repeat(64) },
+    { bytes_base64: changed.toString('base64') }, { bytes_base64: '%%%%' }, { size: 32 * 1024 * 1024 + 1 },
+    { bytes_base64: notZip.toString('base64'), size: notZip.length, sha256: createHash('sha256').update(notZip).digest('hex') },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'docx', docxArtifact });
+    app.tab.isDirty = true; const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assert.equal(app.nodes.get('export-result').className, 'export-result err');
+    assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile DOCX cancellation, missing renderer/resource, bridge failure and failed recovery never clear drafts', async () => {
+  for (const setting of [
+    { artifactFailure: 'cancelled' }, { artifactFailure: 'export_snapshot_resource_missing' }, { artifactFailure: 'export_snapshot_html_image_unsupported' }, { nativeOutcome: { canceled: true } },
+    { nativeFailure: true }, { nativeOutcome: { saved: true } }, { recoveryFailure: true }, { nativeMissing: true },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'docx', ...setting });
+    app.tab.isDirty = true; const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+    assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess') || text.includes('secret')), false);
+    if (setting.artifactFailure || setting.recoveryFailure || setting.nativeMissing) assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    if (setting.artifactFailure === 'cancelled') assert.equal(app.nodes.get('export-result').textContent, 'task.cancelled');
+  }
+});
+
+test('mobile DOCX cannot apply an old picker result to another document or newer edits', async () => {
+  const gate = { entered: barrier(), release: barrier() }, app = await fixture({ mobile: true, noPending: true, format: 'docx', holdMobileSave: gate });
+  const exporting = app.run(); await gate.entered.promise;
+  app.type('New text while saving Word'); app.tab.isDirty = true; await app.review.flush(app.tab);
+  const other = { id: 'other', content: 'Other draft', original: 'Other original', isDirty: true };
+  app.state.tabs.push(other); app.state.activeTabId = other.id; app.nodes.get('edit-area').value = other.content;
+  gate.release.resolve(); await exporting;
+  assert.equal(app.tab.content, 'New text while saving Word'); assert.equal(app.tab.isDirty, true);
+  assert.equal(app.nodes.get('edit-area').value, 'Other draft'); assert.equal(other.isDirty, true); assertNoMobileReviewCommit(app);
+});
+
+for (const language of ['zh-CN', 'en']) test('mobile DOCX HTML image refusal uses the actual ' + language + ' error translation and keeps the draft', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'docx', artifactFailure: 'export_snapshot_html_image_unsupported' });
+  const stateSource = fs.readFileSync(path.join(__dirname, '../assets/js/core/state.js'), 'utf8');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/core/i18n.js'), 'utf8'), app.context);
+  app.context.i18n = app.context.window.i18n;
+  app.context.i18n.dict = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n', language + '.json'), 'utf8'));
+  app.context.i18n.fallbackDict = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n/en.json'), 'utf8'));
+  vm.runInContext(stateSource.slice(stateSource.indexOf('function apiMessage('), stateSource.indexOf('\nfunction setProgress(')), app.context);
+  app.tab.isDirty = true; const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  const message = app.context.i18n.t('error.export_snapshot_html_image_unsupported');
+  assert.ok(app.nodes.get('export-result').textContent.includes(message));
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+});
+
+test('mobile DOCX discards a late artifact after the export panel changes', async () => {
+  const gate = { entered: barrier(), release: barrier() }, app = await fixture({ mobile: true, noPending: true, format: 'docx', holdPdfArtifact: gate });
+  const exporting = app.run(); await gate.entered.promise; vm.runInContext('exportOpenEpoch++', app.context);
+  app.nodes.get('export-result').textContent = 'new panel'; gate.release.resolve(); await exporting;
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assert.equal(app.nodes.get('export-result').textContent, 'new panel'); assertNoMobileReviewCommit(app);
 });
 
 test('mobile HTML refuses pending review, altered artifacts and canceled system saves', async () => {
@@ -888,11 +1006,11 @@ function missingPreview(app, id, language = 'en') {
   return { host, button, strings };
 }
 
-for (const language of ['zh-CN', 'en']) test('mobile PDF preview-only limitation in ' + language + ' offers no unsupported install and still exports a verified copy', async () => {
-  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', trackCapabilities: true });
+for (const format of ['pdf', 'docx']) for (const language of ['zh-CN', 'en']) test('mobile ' + format + ' preview-only limitation in ' + language + ' offers no unsupported install and still exports a verified copy', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format, trackCapabilities: true });
   const { host, button, strings } = missingPreview(app, 'pdfium', language);
   assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 0);
-  assert.equal(host.children[0].textContent, strings['export.pdfPreviewUnavailable'] + ' ' + strings['export.pdfSaveWithoutPreview']);
+  assert.equal(host.children[0].textContent, strings['export.' + format + 'PreviewUnavailable'] + ' ' + strings['export.' + format + 'SaveWithoutPreview']);
   assert.equal(button.disabled, false); assert.equal(app.nodes.get('export-preview-prev-btn').disabled, true);
   assert.equal(app.nodes.get('export-preview-next-btn').disabled, true);
   await app.run(); assert.equal(app.nodes.get('export-result').className, 'export-result ok');
@@ -915,15 +1033,15 @@ for (const [mobile, format, id] of [[false, 'pdf', 'pdfium'], [false, 'pdf', 'fo
   assert.equal(host.children[0].textContent, strings['error.' + app.context.previewMissing.code]);
 });
 
-for (const [format, id] of [['docx', 'pdfium'], ['pdf', 'fonts'], ['pdf', 'typst']]) test(`mobile ${format} missing ${id} reports the current management limitation instead of offering an invalid install`, async () => {
+for (const [format, id] of [['docx', 'fonts'], ['pdf', 'fonts'], ['pdf', 'typst']]) test(`mobile ${format} missing ${id} reports the current management limitation instead of offering an invalid install`, async () => {
   const app = await fixture({ mobile: true, noPending: true, format }); const { host, strings } = missingPreview(app, id);
   assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 0);
   assert.equal(host.children[0].textContent, (id === 'fonts' ? strings['capability.fontsMissing'] + ' ' : '') + strings['error.capability_install_unavailable']);
   assert.equal(host.children[0].textContent.includes(strings['export.pdfSaveWithoutPreview']), false);
 });
 
-for (const ready of [false, true]) test(`mobile PDF with production capability checks ${ready ? 'uses installed fonts' : 'stops for missing fonts without an installation attempt'}`, async () => {
-  const app = await fixture({ mobile: true, noPending: true, format: 'pdf' });
+for (const format of ['pdf', 'docx']) for (const ready of [false, true]) test(`mobile ${format} with production capability checks ${ready ? 'uses installed fonts' : 'stops for missing fonts without an installation attempt'}`, async () => {
+  const app = await fixture({ mobile: true, noPending: true, format });
   app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content; const before = retainedMobileDraft(app), capabilityCalls = [];
   const fetch = app.context.apiFetch;
   app.context.apiFetch = async (url, options) => {

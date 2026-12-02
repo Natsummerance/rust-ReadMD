@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs::{self, File}, io::{Read, Write}, path::{Component, Path, PathBuf}, sync::OnceLock, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{collections::BTreeSet, fs::{self, File}, io::{Read, Write}, path::{Component, Path, PathBuf}, sync::{Arc,OnceLock}, time::{Duration, SystemTime, UNIX_EPOCH}};
 use uuid::Uuid;
 
 pub const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -1149,7 +1149,13 @@ fn runtime_identity(data: &Path, assets: &Path, format: &str, options: &Value) -
             let mut identities = Vec::new();
             for path in [&resources.sans, &resources.serif] {
                 for path in [path.clone(), path.with_file_name(path.file_name().ok_or(INVALID)?.to_string_lossy().replace("-Regular", "-Bold"))] {
-                    let bytes = read_absolute(&path, MAX_SNAPSHOT_BYTES)?;
+                    let bytes = if resources.frozen.is_some() {
+                        let name=path.file_name().and_then(|name|name.to_str()).ok_or(INVALID)?;
+                        resources.read_file(&format!("fonts/{name}")).map_err(|_|"publication_fonts_unavailable")?
+                    } else {
+                        // Keep the desktop path's existing bounded read.
+                        Arc::new(read_absolute(&path, MAX_SNAPSHOT_BYTES)?)
+                    };
                     identities.push(json!({"path":path,"sha256":digest(&bytes),"bytes":bytes.len()}));
                 }
             }

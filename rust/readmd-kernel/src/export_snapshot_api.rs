@@ -80,6 +80,22 @@ const MAX_COPY_PDF_PAGE_DEPTH:usize=crate::export_preview::pdf_pages::MAX_DEPTH;
 fn artifact(app:&Arc<App>,body:&Value)->ApiResult<Value>{
     artifact_with_renderer(app,body,render_copy_artifact)
 }
+// Drop the explicit snapshot inheritance before dropping the App-owned scope.
+// Only mobile's bundled resource branch enters here; desktop paths keep their
+// existing renderer leases and worker/resource selection.
+struct SnapshotFonts {
+    _inherit:crate::publication_fonts::SnapshotScope,
+    _fonts:crate::publication_fonts::Scope,
+}
+fn snapshot_fonts(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,
+    check:&(dyn Fn()->ApiResult<()>+Sync))->ApiResult<Option<SnapshotFonts>> {
+    if !crate::capability_packs::has_bundled_fonts(&app.paths.assets_dir)? { return Ok(None); }
+    let fonts=crate::publication_fonts::scope_checked(&app.paths.data_dir,&app.paths.assets_dir,check)?;
+    let manifest=frozen.font_identity["manifest"].as_str().ok_or_else(||error("export_snapshot_runtime_changed"))?;
+    let inherit=crate::publication_fonts::inherit_snapshot_checked(&frozen.assets_dir,manifest,check)?
+        .ok_or_else(||error("export_snapshot_runtime_changed"))?;
+    Ok(Some(SnapshotFonts{_inherit:inherit,_fonts:fonts}))
+}
 fn artifact_with_renderer(app:&Arc<App>,body:&Value,
     render:impl FnOnce(&Arc<App>,&crate::export_snapshot::Frozen,&Path,Option<&crate::export_preview::Artifact>)->Result<crate::mdexport::ExportResult,String>)->ApiResult<Value>{
     if body.as_object().is_none_or(|object|object.keys().any(|key|!["action","snapshot_id","task_id"].contains(&key.as_str()))){
@@ -94,7 +110,7 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
     let outcome=crate::speech::with_cancel(guard.checker(),||{
         let meta=authorized_snapshot(app,id)?;
         let format=meta["format"].as_str().unwrap_or("");
-        if !matches!(format,"html"|"pdf"|"epub"){return Err(error("unsupported_format"));}
+        if !matches!(format,"html"|"pdf"|"epub"|"docx"|"pptx"){return Err(error("unsupported_format"));}
         if meta["state"]!="prepared"||meta["discarded"]==true{return Err(error("export_snapshot_unavailable"));}
         if meta["pending_count"].as_u64()!=Some(0){return Err(error("export_snapshot_consent_required"));}
         if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
@@ -102,6 +118,9 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
         if frozen.review["pending_changes"].as_array().is_none_or(|changes|!changes.is_empty()){
             return Err(error("export_snapshot_consent_required"));
         }
+        if format=="docx"{docx_html_resource_preflight(&frozen.content)?;}
+        let budget=crate::publication_budget::capture();
+        let _fonts=snapshot_fonts(app,&frozen,&||budget.api())?;
         store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
         // The legacy writer reports missing/invalid UTF-8 runtimes as warnings.
         // A transferable artifact must never advertise a blank offline reader.
@@ -131,6 +150,7 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
             },
         };
         let bytes=crate::export_snapshot::read_absolute(&output,MAX_COPY_ARTIFACT_BYTES).map_err(error)?;
+        let mut slides=None;
         let pages=if format=="pdf"{
             pdf.as_ref().ok_or_else(||error("export_snapshot_output_unverified"))?
                 .verify_generated_pdf_bytes(&bytes,MAX_COPY_ARTIFACT_BYTES).map_err(error)?;
@@ -139,6 +159,12 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
             Some(copy_pdf_page_count(&document)?)
         }else if format=="epub"{
             verify_epub_copy(&bytes)?;
+            None
+        }else if format=="docx"{
+            verify_docx_copy(&bytes)?;
+            None
+        }else if format=="pptx"{
+            slides=Some(verify_pptx_copy(&bytes)?);
             None
         }else{
             if bytes.is_empty()||!bytes.starts_with(b"<!DOCTYPE html>")||std::str::from_utf8(&bytes).is_err(){
@@ -169,12 +195,13 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
         // frozen snapshot's pending set controls copy eligibility.
         use base64::Engine;
         let mut response=json!({"ok":true,"snapshot_id":id,"format":format,
-            "mime":match format{"pdf"=>"application/pdf","epub"=>"application/epub+zip",_=>"text/html;charset=utf-8"},
+            "mime":match format{"pdf"=>"application/pdf","epub"=>"application/epub+zip","docx"=>"application/vnd.openxmlformats-officedocument.wordprocessingml.document","pptx"=>"application/vnd.openxmlformats-officedocument.presentationml.presentation",_=>"text/html;charset=utf-8"},
             "encoding":"base64","size":bytes.len(),"sha256":hash(&bytes),
             "bytes_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
             "exported_copy":true,"artifact_only":true,"warn_items":warnings});
         if let Some(pages)=pages{response["pages"]=json!(pages);response["mode"]=json!("artifact");}
-        if format=="epub"{response["mode"]=json!("artifact");}
+        if matches!(format,"epub"|"docx"|"pptx"){response["mode"]=json!("artifact");}
+        if let Some(slides)=slides{response["slides"]=json!(slides);}
         Ok(response)
     });
     if guard.is_cancelled(){return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
@@ -198,13 +225,13 @@ fn copy_pdf_page_count(document:&lopdf::Document)->ApiResult<usize>{
 fn render_copy_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path,
     pdf:Option<&crate::export_preview::Artifact>)->Result<crate::mdexport::ExportResult,String>{
     if frozen.format=="html"{return render_html_artifact(app,frozen,output);}
-    if frozen.format=="epub"{
+    if matches!(frozen.format.as_str(),"epub"|"docx"|"pptx"){
         let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
             .map_err(|_|"export_snapshot_invalid_request".to_string())?;
         if resolved.values()!=&frozen.options{return Err("export_snapshot_invalid_request".into());}
         // Fresh output in this request's private directory, never a preview
         // cache, user-selected path, or externally supplied ZIP archive.
-        return crate::mdexport::export_document_with_resolved_options("epub",&frozen.content,&frozen.base_dir.to_string_lossy(),
+        return crate::mdexport::export_document_with_resolved_options(&frozen.format,&frozen.content,&frozen.base_dir.to_string_lossy(),
             &output.to_string_lossy(),&resolved,&frozen.name,&frozen.assets_dir,&app.paths.data_dir);
     }
     if frozen.format!="pdf"{return Err("unsupported_format".into());}
@@ -242,6 +269,104 @@ fn verify_epub_copy(bytes:&[u8])->ApiResult<()>{
         ||&bytes[directory..directory+4]!=b"PK\x01\x02"{return Err(invalid());}
     Ok(())
 }
+// Only our fresh writer produces these ZIP32 bytes, never an uploaded archive.
+// Check framing and required OPC names without extracting or reparsing XML.
+fn verify_docx_copy(bytes:&[u8])->ApiResult<()>{
+    let invalid=||error("export_snapshot_output_unverified");
+    if bytes.len()<80{return Err(invalid());}
+    let u16_at=|at|u16::from_le_bytes(bytes[at..at+2].try_into().unwrap())as usize;
+    let u32_at=|at|u32::from_le_bytes(bytes[at..at+4].try_into().unwrap())as usize;
+    let end=bytes.len()-22;
+    if &bytes[..4]!=b"PK\x03\x04"||u16_at(6)&!0x800!=0||!matches!(u16_at(8),0|8)
+        ||&bytes[end..end+4]!=b"PK\x05\x06"||u16_at(end+4)!=0||u16_at(end+6)!=0||u16_at(end+20)!=0
+        ||u16_at(end+10)<3||u16_at(end+8)!=u16_at(end+10){return Err(invalid());}
+    let directory=u32_at(end+16);let size=u32_at(end+12);
+    if directory<30||directory.checked_add(size)!=Some(end)||directory.checked_add(46).is_none_or(|n|n>end)
+        ||&bytes[directory..directory+4]!=b"PK\x01\x02"{return Err(invalid());}
+    for name in [b"[Content_Types].xml".as_slice(),b"_rels/.rels",b"word/document.xml"]{
+        if crate::speech::cancelled(){return Err(error("cancelled"));}
+        if !bytes[directory..end].windows(name.len()).any(|part|part==name){return Err(invalid());}
+    }
+    Ok(())
+}
+// Validate only the fresh, privately generated deck. Reuse the bounded OOXML
+// ZIP/CRC/relationship checker rather than blessing names in arbitrary bytes.
+fn verify_pptx_copy(bytes:&[u8])->ApiResult<usize>{
+    use quick_xml::{events::Event,name::ResolveResult,NsReader};
+    let invalid=||error("export_snapshot_output_unverified");
+    let check=||if crate::speech::cancelled(){Err("cancelled")}else{Ok(())};
+    let map=|code|match code{
+        "cancelled"|"office_preview_cancelled"=>error("cancelled"),
+        "budget"|"office_preview_too_large"=>error("export_snapshot_budget"),
+        _=>invalid(),
+    };
+    let (members,central)=crate::office_package::directory(bytes,MAX_COPY_ARTIFACT_BYTES,4096,&check).map_err(&map)?;
+    if members.iter().try_fold(0usize,|total,member|total.checked_add(member.size)).is_none_or(|total|total>MAX_COPY_ARTIFACT_BYTES){return Err(error("export_snapshot_budget"));}
+    let names=members.iter().map(|member|member.name.as_str()).collect::<std::collections::HashSet<_>>();
+    for name in ["[Content_Types].xml","_rels/.rels","ppt/presentation.xml","ppt/_rels/presentation.xml.rels","ppt/slides/slide1.xml"]{
+        if !names.contains(name){return Err(invalid());}
+    }
+    let deadline=crate::publication_budget::deadline(std::time::Duration::from_secs(120));
+    crate::office_package::validate("pptx",bytes,deadline).map_err(&map)?;
+    let presentation=members.iter().find(|member|member.name=="ppt/presentation.xml").ok_or_else(invalid)?;
+    let xml=crate::office_package::part(bytes,presentation,central,MAX_COPY_ARTIFACT_BYTES,&check).map_err(&map)?;
+    let source=std::str::from_utf8(&xml).map_err(|_|invalid())?;
+    let mut reader=NsReader::from_str(source);let mut root=false;let mut slides=0usize;
+    loop{
+        if crate::speech::cancelled(){return Err(error("cancelled"));}
+        match reader.read_resolved_event().map_err(|_|invalid())?{
+            (namespace,Event::Start(element)|Event::Empty(element))=>{
+                let presentation_ns=matches!(namespace,ResolveResult::Bound(ref value)if value.as_ref()=="http://schemas.openxmlformats.org/presentationml/2006/main");
+                if !root{
+                    if !presentation_ns||element.local_name().as_ref()!="presentation"{return Err(invalid());}root=true;
+                }
+                if presentation_ns&&element.local_name().as_ref()=="sldId"{slides+=1;if slides>300{return Err(error("export_snapshot_budget"));}}
+            },
+            (_,Event::Eof)=>break,_=>(),
+        }
+    }
+    if slides==0||names.iter().filter(|name|name.starts_with("ppt/slides/")&&name.ends_with(".xml")).count()!=slides
+        ||(1..=slides).any(|number|!names.contains(format!("ppt/slides/slide{number}.xml").as_str())){return Err(invalid());}
+    Ok(slides)
+}
+// Word intentionally drops raw HTML. A mobile artifact cannot certify a
+// complete copy after dropping its images. Desktop commits stay unchanged.
+fn docx_safe_raw_html(raw:&str,inline:bool)->bool{
+    // Bare inline spans do not change visible text. All attributes, styling,
+    // namespace/foreign content and block HTML remain outside this whitelist.
+    if inline&&["<span>","</span>"].iter().any(|tag|raw.trim().eq_ignore_ascii_case(tag)){return true;}
+    let mut reader=quick_xml::Reader::from_str(raw);reader.config_mut().check_comments=true;
+    loop{match reader.read_event(){
+        Ok(quick_xml::events::Event::Comment(_))=>(),
+        Ok(quick_xml::events::Event::Text(text)) if text.as_ref().bytes().all(|byte|matches!(byte,b' '|b'\t'|b'\r'|b'\n'|12))=>(),
+        Ok(quick_xml::events::Event::Eof)=>return true,
+        _=>return false,
+    }}
+}
+fn docx_html_resource_preflight(source:&str)->ApiResult<()>{
+    use crate::md_ast::{Block,Inline};
+    let unsupported=||error("export_snapshot_html_image_unsupported");
+    if crate::speech::cancelled(){return Err(error("cancelled"));}
+    // Inspect the same typed Markdown model as Word. Native formulas, owned
+    // author spans, code and images already have nodes the writer supports.
+    // Never infer HTML5 foreign-content semantics with another tag scanner.
+    let document=crate::md_ast::parse(source);let mut blocks=document.blocks.iter().collect::<Vec<_>>();
+    while let Some(block)=blocks.pop(){
+        if crate::speech::cancelled(){return Err(error("cancelled"));}
+        match block.unstyled(){
+            Block::Html(raw) if !docx_safe_raw_html(raw,false)=>return Err(unsupported()),
+            Block::Quote(inner)|Block::FootnoteDef{blocks:inner,..}=>blocks.extend(inner),
+            Block::List{items,..}=>for item in items{blocks.extend(&item.blocks);},
+            _=>(),
+        }
+    }
+    let mut unsafe_html=false;
+    crate::md_ast::walk_inlines(&document.blocks,&mut |inline|{
+        if let Inline::Html(raw)=inline{unsafe_html|=!docx_safe_raw_html(raw,true);}
+    });
+    if crate::speech::cancelled(){return Err(error("cancelled"));}
+    if unsafe_html{return Err(unsupported());}Ok(())
+}
 fn render_html_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path)->Result<crate::mdexport::ExportResult,String>{
     let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
         .map_err(|_|"export_snapshot_invalid_request".to_string())?;
@@ -259,7 +384,10 @@ fn render_html_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,out
 }
 pub(crate) fn preview(app:&Arc<App>,body:&Value)->ApiResult<Value>{
     let id=identifier(body)?;let meta=authorized_snapshot(app,id)?;if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
-    let store=service(app);let frozen=store.load(id).map_err(error)?;store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
+    let store=service(app);let frozen=store.load(id).map_err(error)?;
+    let font_budget=crate::publication_budget::capture();
+    let _fonts=snapshot_fonts(app,&frozen,&||font_budget.api())?;
+    store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
     let result=if frozen.format=="html"{
         let budget = crate::publication_budget::capture();
         let _fonts = crate::publication_fonts::scope_checked(&app.paths.data_dir, &app.paths.assets_dir, &|| budget.api())?;

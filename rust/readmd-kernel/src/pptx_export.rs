@@ -328,6 +328,13 @@ impl Builder {
     fn add_media(&mut self,bytes:Vec<u8>,extension:String) -> Result<usize> {
         if bytes.len()>32*1024*1024{return Err(BUDGET.into());}
         if let Some(index)=self.deck.media.iter().position(|media|(media.extension==extension&&media.bytes==bytes)||(extension=="svg"&&media.svg.as_deref()==Some(bytes.as_slice()))){return Ok(index);}
+        // Both preview and export use this path. The mobile policy checks all
+        // animation frames and inner WebP dimensions before the legacy image
+        // reader (whose WebP max_alloc is not reliable) or SVG rasterizer runs.
+        // Repeated identical media above has already passed this same policy.
+        #[cfg(feature = "mobile-ffi")]
+        crate::mobile_ffi::check_publication_image(&format!("image.{extension}"), &bytes)
+            .map_err(str::to_string)?;
         let svg=(extension=="svg").then(||bytes.clone());
         let raster=if extension=="svg" {crate::svg_render::rasterize(&bytes).map_err(str::to_string)?} else {bytes};
         let extension=if extension=="svg" {"png".into()}else{extension};
@@ -625,3 +632,54 @@ mod table_style_tests;
 #[cfg(test)]
 #[path="pptx_export_notes_tests.rs"]
 mod notes_tests;
+
+#[cfg(all(test, feature = "mobile-ffi"))]
+mod mobile_media_tests {
+    use super::*;
+
+    #[test]
+    fn mobile_image_policy_blocks_both_pptx_preview_and_export_without_touching_target() {
+        let directory = tempfile::tempdir().unwrap();
+        // A tiny, incomplete 1x1 VP8 keyframe, never a malicious/OOM fixture.
+        // The shared policy must reject this lossy variant before any decoder.
+        let bytes = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\0\0\x9d\x01\x2a\x01\0\x01\0";
+        // Local .webp is absent from the legacy publication MIME table. Use
+        // its existing inline WebP path, and prove that resolution reaches
+        // add_media unchanged rather than failing at an earlier MIME gate.
+        let uri = format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+        let source = format!("# Slide\n\n![Image]({uri})\n");
+        let source_path = directory.path().join("source.md");
+        std::fs::write(&source_path, source.as_bytes()).unwrap();
+        let base = directory.path().to_str().unwrap();
+        let (resolved, extension) = crate::mdexport::publication_image(base, &uri, &mut Vec::new()).unwrap().expect("inline WebP must reach the mobile image policy");
+        assert_eq!(extension, "webp");
+        assert_eq!(resolved, bytes);
+        assert_eq!(preview(&source, base, "Slide", &json!({})).unwrap_err(), "directory_import_unsupported_image");
+        let target = directory.path().join("existing.pptx");
+        std::fs::write(&target, b"existing target bytes").unwrap();
+        assert_eq!(export(&source, base, target.to_str().unwrap(), &json!({}), "Slide").unwrap_err(), "directory_import_unsupported_image");
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing target bytes");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source.as_bytes());
+    }
+
+    #[test]
+    fn mobile_media_uses_shared_png_and_svg_policy_before_rasterization() {
+        let mut builder = Builder::new("", &json!({})).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = png.into_inner();
+        assert_eq!(builder.add_media(bytes.clone(), "png".into()).unwrap(), 0);
+        assert_eq!(builder.deck.media[0].bytes, bytes);
+        let embedded = br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>"#;
+        assert_eq!(builder.add_media(embedded.to_vec(), "svg".into()).unwrap_err(), "directory_import_unsupported_image");
+        assert_eq!(builder.deck.media.len(), 1);
+    }
+
+    #[test]
+    fn mobile_publication_image_preserves_cancel_and_shared_byte_budget() {
+        crate::speech::with_cancel(std::sync::Arc::new(|| true), || {
+            assert_eq!(crate::mobile_ffi::check_publication_image("image.png", b"unused"), Err("cancelled"));
+        });
+        assert_eq!(crate::mobile_ffi::check_publication_image("image.png", &vec![0; 8 * 1024 * 1024 + 1]), Err("export_snapshot_budget"));
+    }
+}

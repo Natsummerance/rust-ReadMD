@@ -15,7 +15,7 @@ final class MobileSave {
     static let limit = 32 * 1024 * 1024
 
     init(name: String, size: Int) throws {
-        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt", "pdf", "html", "htm", "epub", "zip"]
+        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt", "pdf", "html", "htm", "epub", "zip", "docx", "pptx"]
         guard size >= 0, size <= Self.limit, !name.isEmpty, name.count <= 180,
               !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
@@ -70,6 +70,8 @@ final class MobileSave {
         switch file.pathExtension.lowercased() {
         case "epub": return "application/epub+zip"
         case "zip": return "application/zip"
+        case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         case "pdf": return "application/pdf"
         case "html", "htm": return "text/html"
         case "txt": return "text/plain"

@@ -377,7 +377,9 @@ fn load_constants(f: &MathFont) -> Constants {
 }
 
 fn open(path: &PathBuf, index: u32, need_math: bool) -> Option<MathFont> {
-    let data = Arc::new(std::fs::read(path).ok()?);
+    open_bytes(Arc::new(std::fs::read(path).ok()?),index,need_math)
+}
+fn open_bytes(data:Arc<Vec<u8>>, index:u32, need_math:bool)->Option<MathFont>{
     let face = ttf_parser::Face::parse(&data, index).ok()?;
     if need_math && face.tables().math.is_none() {
         return None;
@@ -389,6 +391,15 @@ fn open(path: &PathBuf, index: u32, need_math: bool) -> Option<MathFont> {
     let family=face.names().into_iter().filter(|n|n.name_id==ttf_parser::name_id::FAMILY).find_map(|n|n.to_string()).unwrap_or_default();
     drop(face);
     Some(MathFont { data, index, upem, family, bold:false })
+}
+
+thread_local!{
+    static TEXT:std::cell::RefCell<Option<(PathBuf,String,Arc<Fonts>)>>=const{std::cell::RefCell::new(None)};
+    static FACES:std::cell::RefCell<HashMap<(PathBuf,String),MathFont>>=std::cell::RefCell::new(HashMap::new());
+}
+pub(crate) fn clear_publication_caches(){
+    TEXT.with(|cache|*cache.borrow_mut()=None);
+    FACES.with(|cache|cache.borrow_mut().clear());
 }
 
 fn fonts(need_text:bool) -> Option<Arc<Fonts>> {
@@ -404,11 +415,11 @@ fn fonts(need_text:bool) -> Option<Arc<Fonts>> {
     let Some(resources)=crate::publication_fonts::current()else{return Some(core);};
     // Keep the parsed fallback only for the active export thread. A newly
     // installed or repaired pack changes its private identity immediately.
-    thread_local!{static TEXT:std::cell::RefCell<Option<(PathBuf,String,Arc<Fonts>)>>=const{std::cell::RefCell::new(None)};}
     TEXT.with(|cache|{
         if let Some((path,revision,fonts))=&*cache.borrow(){if path==&resources.sans&&revision==&resources.fingerprint{return Some(fonts.clone());}}
         let mut selected=(*core).clone();
-        if let Some(text)=open(&resources.sans,0,false){selected.fonts.push(text);}else{return Some(core);}
+        let text=if resources.frozen.is_some(){resources.read_face("ReadMD Sans SC",false).ok().and_then(|bytes|open_bytes(bytes,0,false))}else{open(&resources.sans,0,false)};
+        if let Some(text)=text{selected.fonts.push(text);}else{return Some(core);}
         let fonts=Arc::new(selected);*cache.borrow_mut()=Some((resources.sans.clone(),resources.fingerprint.clone(),fonts.clone()));Some(fonts)
     })
 }
@@ -429,14 +440,13 @@ fn fonts_for(root:&Node,need_text:bool)->Option<Arc<Fonts>>{
     let mut selected=fonts(need_text)?;let requested=requested_fonts(root);
     let Some(resources)=crate::publication_fonts::current()else{return Some(selected);};
     if requested.is_empty(){return Some(selected);}
-    thread_local!{static FACES:std::cell::RefCell<HashMap<(PathBuf,String),MathFont>>=std::cell::RefCell::new(HashMap::new());}
     for (family,bold) in requested{
         if !matches!(family.as_str(),"ReadMD Sans SC"|"ReadMD Serif SC")||selected.fonts.iter().any(|f|f.family==family&&f.bold==bold){continue;}
         let mut path=if family=="ReadMD Serif SC"{resources.serif.clone()}else{resources.sans.clone()};
         if bold{path=path.with_file_name(path.file_name()?.to_string_lossy().replace("-Regular","-Bold"));}
         let key=(path.clone(),resources.fingerprint.clone());let font=FACES.with(|cache|{
             if let Some(f)=cache.borrow().get(&key){return Some(f.clone());}
-            let mut font=open(&path,0,false)?;font.bold=bold;
+            let mut font=if resources.frozen.is_some(){open_bytes(resources.read_face(&family,bold).ok()?,0,false)?}else{open(&path,0,false)?};font.bold=bold;
             let mut cache=cache.borrow_mut();if cache.len()>=8{cache.clear();}cache.insert(key,font.clone());Some(font)
         });
         if let Some(font)=font{Arc::make_mut(&mut selected).fonts.push(font);}

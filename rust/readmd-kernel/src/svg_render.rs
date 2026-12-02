@@ -116,7 +116,7 @@ fn font_identity(fonts:Option<&crate::publication_fonts::Resources>)->String{
     #[test]fn renderer_uses_real_core_font_outlines_without_host_fonts(){
         let png=rasterize(br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="5" y="30" font-size="26" font-family="sans-serif">ReadMD 123</text></svg>"#).unwrap();
         let pixels=image::load_from_memory(&png).unwrap().to_rgba8();assert!(pixels.pixels().filter(|pixel|pixel[3]>128&&pixel[0]<128).count()>100);
-        let fake=crate::publication_fonts::Resources{sans:PathBuf::from("unused-sans"),serif:PathBuf::from("unused-serif"),fingerprint:"different-managed-fonts".into()};
+        let fake=crate::publication_fonts::Resources{sans:PathBuf::from("unused-sans"),serif:PathBuf::from("unused-serif"),fingerprint:"different-managed-fonts".into(),frozen:None};
         assert_ne!(font_identity(None),font_identity(Some(&fake)));
     }
 }

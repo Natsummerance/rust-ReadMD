@@ -5,6 +5,16 @@ struct MobileSaveTest {
     static func main() throws {
         let destination = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString + ".md")
         defer { try? FileManager.default.removeItem(at: destination) }
+        if let mode = CommandLine.arguments.dropFirst().first, ["--docx-storage-only", "--docx-readback"].contains(mode) {
+            let bytes = CommandLine.arguments.count > 2
+                ? try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])) : zipPayload()
+            let readback = mode == "--docx-readback"
+            try verifyZip(bytes, destination: destination, readback: readback, name: "冻结文档.DOCX",
+                          mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            print(readback ? "MobileSave DOCX: MIME, sealed bytes, coordinated target readback and corruption rejection passed (host; no device claim)"
+                           : "MobileSave DOCX storage-only: MIME/chunks/seal/cleanup passed; coordinated target readback NOT tested")
+            return
+        }
         // This separate host mode exercises transfer/storage when a restricted
         // runner denies NSFileCoordinator. It does not certify target readback.
         if CommandLine.arguments.dropFirst().first == "--zip-storage-only" {
@@ -57,10 +67,12 @@ struct MobileSaveTest {
             try verifyEpub(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])), destination: destination)
         }
         try verifyZip(zipPayload(), destination: destination)
+        try verifyZip(zipPayload(), destination: destination, name: "冻结文档.DOCX",
+                      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         if CommandLine.arguments.count > 2 {
             try verifyZip(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])), destination: destination)
         }
-        print("MobileSave: existing order/payload/cleanup and EPUB/ZIP MIME/chunking/sealed digest/readback passed (host; no device claim)")
+        print("MobileSave: existing order/payload/cleanup and EPUB/ZIP/DOCX MIME/chunking/sealed digest/readback passed (host; no device claim)")
     }
 
     private static func verifyEpub(_ epub: Data, destination: URL) throws {
@@ -99,16 +111,17 @@ struct MobileSaveTest {
         return bytes
     }
 
-    private static func verifyZip(_ zip: Data, destination: URL, readback: Bool = true) throws {
+    private static func verifyZip(_ zip: Data, destination: URL, readback: Bool = true,
+                                  name: String = "Markdown和图片.ZIP", mime: String = "application/zip") throws {
         precondition(!zip.isEmpty)
         for name in ["../escape.zip", "a/b.zip", "a\\b.ZIP", ".hidden.zip", "file:///copy.zip", "copy.zip.exe", "copy.zip\u{0}"] {
             do { _ = try MobileSave(name: name, size: zip.count); fatalError("unsafe ZIP name accepted") } catch {}
         }
         do { _ = try MobileSave(name: "large.zip", size: MobileSave.limit + 1); fatalError("oversize ZIP accepted") } catch {}
         do { _ = try MobileSave(name: "negative.zip", size: -1); fatalError("negative ZIP size accepted") } catch {}
-        let save = try MobileSave(name: "Markdown和图片.ZIP", size: zip.count)
+        let save = try MobileSave(name: name, size: zip.count)
         defer { save.cleanup() }
-        precondition(save.mimeType == "application/zip")
+        precondition(save.mimeType == mime)
         precondition(save.file.deletingLastPathComponent().lastPathComponent.hasPrefix("ReadMD-Export-"))
         do { try save.verify(destination); fatalError("unsealed ZIP accepted") } catch {}
         do { try save.append(index: 1, base64: zip.prefix(1).base64EncodedString()); fatalError("out-of-order ZIP accepted") } catch {}

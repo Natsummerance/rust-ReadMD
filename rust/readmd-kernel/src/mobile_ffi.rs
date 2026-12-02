@@ -7,6 +7,19 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 #[path = "mobile_import_resources.rs"]
 mod mobile_import_resources;
+
+/// The same byte-only policy used by native directory import, without crossing
+/// the C ABI or starting a runtime. Publication callers retain frozen bytes and
+/// validate them before any rasterization/decoder allocation.
+pub(crate) fn check_publication_image(name: &str, source: &[u8]) -> Result<(), &'static str> {
+    use mobile_import_resources::Error;
+    mobile_import_resources::check_image(name.as_bytes(), source).map(|_| ()).map_err(|error| match error {
+        Error::Cancelled => "cancelled",
+        Error::Budget => "export_snapshot_budget",
+        _ => error.code(),
+    })
+}
+
 struct MobileRuntime {
     app: Arc<crate::App>,
     _server: crate::server::EmbeddedServer,

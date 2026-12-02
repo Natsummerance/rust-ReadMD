@@ -3,6 +3,8 @@ use base64::Engine;
 use lopdf::{dictionary,Object};
 #[path="export_snapshot_api_epub_tests.rs"]
 mod epub_tests;
+#[path="export_snapshot_api_docx_tests.rs"]
+mod docx_tests;
 
 fn app(root:&Path)->Arc<App>{
     // Use real bundled offline runtimes, copied into this test's private root.
@@ -216,7 +218,7 @@ fn html_copy_validates_application_runtime_identity_after_the_real_renderer(){
 #[test]
 fn html_copy_refuses_other_formats_discarded_snapshots_and_incomplete_figures(){
     let(_dir,runtime,_source,review,snapshot)=scenario();
-    let unsupported=prepare(&runtime,&review,"docx");let(status,result)=api(&runtime,&request(&unsupported));
+    let unsupported=prepare(&runtime,&review,"tex");let(status,result)=api(&runtime,&request(&unsupported));
     assert_eq!(status,422);assert_eq!(result["error_code"],"unsupported_format");
     let(status,_)=api(&runtime,&json!({"action":"discard","snapshot_id":snapshot["snapshot_id"]}));assert_eq!(status,200);
     let(status,result)=api(&runtime,&request(&snapshot));assert_eq!(status,409);assert_eq!(result["error_code"],"export_snapshot_unavailable");
@@ -252,7 +254,7 @@ fn html_copy_handler_requires_the_running_app_token_before_parsing_or_reading(){
 
 #[test]
 fn html_copy_rejects_missing_images_and_remote_resources_before_producing_any_artifact(){
-    for (format,reference) in ["html","pdf","epub"].into_iter().flat_map(|format|
+    for (format,reference) in ["html","pdf","epub","docx"].into_iter().flat_map(|format|
         ["missing.png","https://example.invalid/private.png"].into_iter().map(move|reference|(format,reference))){
         let dir=tempfile::tempdir().unwrap();let runtime=app(dir.path());let source=dir.path().join("Article.md");
         fs::write(&source,format!("# Body\n\n![Required image]({reference})\n")).unwrap();let review=open(&runtime,&source);
