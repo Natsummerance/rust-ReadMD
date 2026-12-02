@@ -2406,25 +2406,42 @@ async function commitReviewExport(frozen, taskId) {
   return result;
 }
 
+// Only the trusted frozen writer produces this ZIP32 profile. Native hosts
+// verify the sealed transfer and destination bytes; no mobile ZIP extraction.
+function mobileEpubSignature(bytes) {
+  if (bytes.length < 80) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = at => view.getUint16(at, true), u32 = at => view.getUint32(at, true);
+  const end = bytes.length - 22;
+  if (u32(0) !== 0x04034b50 || (u16(6) & ~0x800) || u16(8) !== 0 || u32(18) !== 20 || u32(22) !== 20
+      || u16(26) !== 8 || u16(28) !== 0
+      || String.fromCharCode(...bytes.subarray(30, 58)) !== 'mimetypeapplication/epub+zip'
+      || u32(end) !== 0x06054b50 || u16(end + 4) || u16(end + 6) || u16(end + 20)
+      || u16(end + 10) < 3 || u16(end + 8) !== u16(end + 10)) return false;
+  const directory = u32(end + 16), size = u32(end + 12);
+  return directory >= 58 && directory + size === end && directory + 46 <= end && u32(directory) === 0x02014b50;
+}
+
 async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, format) {
   try {
     const current = () => epoch === exportOpenEpoch && state.export.fmt === format;
     if (!current()) return { ok: false, canceled: true };
-    if (!['pdf', 'html'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
+    if (!['pdf', 'html', 'epub'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
     if (typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
     let data;
-    // Both formats require a frozen, non-committing artifact receipt. A PDF
+    // Every format requires a frozen, non-committing artifact receipt. A PDF
     // page preview and a native readback alone cannot prove its snapshot identity.
     try { data = await exportSnapshotRequest('artifact', { snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }); }
     catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
     if (data.canceled === true) return { ok: false, canceled: true };
     const limit = 32 * 1024 * 1024;
-    const encoded = data.bytes_base64, mime = format === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8';
+    const encoded = data.bytes_base64, mime = { pdf: 'application/pdf', html: 'text/html;charset=utf-8', epub: 'application/epub+zip' }[format];
     if (data.ok !== true || data.format !== format || typeof encoded !== 'string' || !encoded.length
         || typeof data.snapshot_id !== 'string' || !data.snapshot_id || data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== mime
         || data.exported_copy !== true || data.artifact_only !== true || !Number.isSafeInteger(data.size) || data.size < 1
         || !/^[a-f0-9]{64}$/.test(data.sha256 || '')
-        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)) throw exportSnapshotFailure('export_snapshot_output_unverified');
+        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)
+        || format === 'epub' && data.mode !== 'artifact') throw exportSnapshotFailure('export_snapshot_output_unverified');
     if (data.size > limit) throw exportSnapshotFailure('review_budget');
     if (encoded.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
     if (encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -2433,6 +2450,7 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     if (binary.length > limit) throw exportSnapshotFailure('review_budget');
     if (format === 'pdf' && !binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const bytes = Uint8Array.from(binary, value => value.charCodeAt(0));
+    if (format === 'epub' && !mobileEpubSignature(bytes)) throw exportSnapshotFailure('export_snapshot_output_unverified');
     if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
     if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -2488,10 +2506,17 @@ function runExport() {
 }
 
 async function runExportOnce(taskId, task = null) {
+  const fmt = state.export.fmt;
+  if (window.READMD_MOBILE === true && !['pdf', 'html', 'epub'].includes(fmt)) {
+    const message = i18n.t('export.mobileFormatUnavailable');
+    const result = $('export-result');
+    if (result) { result.textContent = message; result.className = 'export-result err'; result.title = message; }
+    showToast(message);
+    return false;
+  }
   if (!validateEpubNumericControls(true)) return false;
   if(window.ReadMDPublication?.lineSpacing.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.tracking.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.baseline.validateExport($('export-opts'),true)===false)return false;
-  const fmt = state.export.fmt;
-  const mobileCopy = ['pdf', 'html'].includes(fmt) && window.READMD_MOBILE === true;
+  const mobileCopy = ['pdf', 'html', 'epub'].includes(fmt) && window.READMD_MOBILE === true;
   const mobileEpoch = exportOpenEpoch;
   const mobileCurrent = () => mobileEpoch === exportOpenEpoch && state.export.fmt === fmt;
   const layoutFormat = imageExport(fmt) ? 'pdf' : fmt;

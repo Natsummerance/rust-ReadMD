@@ -258,11 +258,72 @@ window.ReadMDProviderSave = (() => {
     } finally { if (attempt) attempt.inFlight = false; await access?.release(); }
   }
 
+  const maxCopyBytes = 32 * 1024 * 1024;
+  function copyEncoding(label) {
+    const key = String(label || 'utf-8').trim().toLowerCase().replace(/_/g, '-');
+    const aliases = {
+      '': 'utf-8', utf8: 'utf-8', 'utf8-sig': 'utf-8-sig', 'utf-8-bom': 'utf-8-sig',
+      'utf-16': 'utf-16-le', utf16: 'utf-16-le', 'utf-16le': 'utf-16-le', 'utf-16be': 'utf-16-be',
+      cp936: 'gbk', gb2312: 'gbk', 'gb-2312': 'gbk', 'euc-cn': 'gbk', 'x-gbk': 'gbk',
+      'big5-hkscs': 'big5', cp950: 'big5', 'windows-1252': 'cp1252',
+      latin1: 'latin-1', 'iso-8859-1': 'latin-1', 'iso8859-1': 'latin-1', l1: 'latin-1', 'us-ascii': 'ascii'
+    };
+    return Object.hasOwn(aliases, key) ? aliases[key] : key;
+  }
+  function copyLineEnding(text) {
+    let lf = false, cr = false, crlf = false;
+    for (let at = 0; at < text.length; at++) {
+      if (text[at] === '\r') { if (text[at + 1] === '\n') { crlf = true; at++; } else cr = true; }
+      else if (text[at] === '\n') lf = true;
+    }
+    return Number(lf) + Number(cr) + Number(crlf) > 1 ? 'mixed' : crlf ? 'crlf' : cr ? 'cr' : lf ? 'lf' : 'none';
+  }
+  async function copyDigest(bytes) {
+    if (!window.crypto?.subtle) throw new Error(invalidResponseMessage());
+    return Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  async function nativeCopyBlob(frozen, selectedEncoding = null) {
+    if (typeof frozen.content !== 'string') throw new Error(invalidResponseMessage());
+    const source = new TextEncoder().encode(frozen.content);
+    if (source.byteLength > maxCopyBytes) throw new Error(invalidResponseMessage());
+    const revision = await copyDigest(source), encoding = selectedEncoding || copyEncoding(frozen.encoding);
+    const lineEnding = copyLineEnding(frozen.content), format = /\.txt$/i.test(frozen.name || '') ? 'text' : 'markdown';
+    const response = await apiFetch('/api/document/encode-copy', { method: 'POST', headers: {
+      'Content-Type': 'application/octet-stream', 'X-ReadMD-Copy-Encoding': encoding,
+      'X-ReadMD-Copy-Revision': revision, 'X-ReadMD-Copy-Line-Ending': lineEnding, 'X-ReadMD-Copy-Format': format }, body: source });
+    const result = await response.json();
+    if (!response.ok || result?.ok !== true) {
+      if (result?.error_code === 'encoding_unrepresentable' && encoding !== 'utf-8') {
+        const accepted = await confirmAction({ title: window.i18n.t('dialog.encodingTitle'),
+          message: window.i18n.t('dialog.encodingMessage', { encoding, char: result.char || '' }),
+          confirmText: window.i18n.t('dialog.encodingUseUtf8'), cancelText: window.i18n.t('common.cancel') });
+        if (!accepted) return null;
+        // The choice applies only to this copy of the same frozen body. The
+        // original tab's encoding, live edits and review remain untouched.
+        return nativeCopyBlob(frozen, 'utf-8');
+      }
+      if (['encoding_unrepresentable', 'copy_encoding_not_lossless', 'unsupported_encoding'].includes(result?.error_code)) {
+        throw new Error(chinese() ? '当前编码无法无损保存这些内容。草稿和审阅已保留。'
+          : 'The current encoding cannot preserve this content without loss. Draft and review are retained.');
+      }
+      throw new Error(invalidResponseMessage());
+    }
+    const charset = { 'utf-8-sig': 'utf-8', 'utf-16-le': 'utf-16le', 'utf-16-be': 'utf-16be', cp1252: 'windows-1252', 'latin-1': 'iso-8859-1', ascii: 'us-ascii' }[encoding] || encoding;
+    const mime = (format === 'text' ? 'text/plain' : 'text/markdown') + ';charset=' + charset;
+    if (result.revision !== revision || result.encoding !== encoding || result.line_ending !== lineEnding || result.format !== format ||
+        result.mime !== mime || result.transfer_encoding !== 'base64' || !Number.isSafeInteger(result.size) || result.size < 0 || result.size > maxCopyBytes ||
+        typeof result.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.bytes_base64 !== 'string' ||
+        result.bytes_base64.length !== Math.ceil(result.size / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(result.bytes_base64)) throw new Error(invalidResponseMessage());
+    const binary = atob(result.bytes_base64), bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    if (bytes.byteLength !== result.size || await copyDigest(bytes) !== result.sha256) throw new Error(invalidResponseMessage());
+    return new Blob([bytes], { type: mime });
+  }
+
   async function saveNativeCopySnapshot(snapshot, options) {
     if (snapshot.tab?.mode === 'office-preview') return false;
     const prepared = snapshot.reviewPrepared === true;
-    const frozen = { ...snapshot, dir: snapshot.dir ?? snapshot.tab?.dir ?? '',
-      assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(asset => ({ ...asset })) : [] };
+    const frozen = Object.freeze({ ...snapshot, dir: snapshot.dir ?? snapshot.tab?.dir ?? '',
+      assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(asset => ({ ...asset })) : [] });
     const head = window.ReadMDReview?.snapshot?.(snapshot.tab) || snapshot.tab?._recoveryReview;
     const review = head ? { document_id: head.document_id, generation: head.generation,
       review_revision: head.review_revision, revision: head.revision } : null;
@@ -278,7 +339,8 @@ window.ReadMDProviderSave = (() => {
       // this exact body and its acknowledged watermark before opening Files.
       if (!window.ReadMDRecovery?.preserveNativeCopy || await window.ReadMDRecovery.preserveNativeCopy(frozen, review) !== true) throw new Error(recoveryFailureMessage());
       const suggested = String(frozen.name || 'document.md').replace(/[\\/]/g, '_');
-      const blob = new Blob([frozen.content], { type: 'text/markdown;charset=utf-8' });
+      const blob = await nativeCopyBlob(frozen);
+      if (!blob) return false;
       const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
       if (!outcome || outcome.canceled) return false;
       if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));

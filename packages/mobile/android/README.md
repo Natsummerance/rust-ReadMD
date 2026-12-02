@@ -37,7 +37,9 @@ bash packages/mobile/android/build-debug.sh
 
 缺失/损坏登记、旧版未登记文件、对象或内容改变、桥不可用一律显示“来源未确认”，不会静默称为原件。普通原子保存也可能使对象身份变化；本轮只重新核验并明确降为未确认，不扩张保存授权或自动续认。登记损坏拒绝新登记且保留原有字节；登记写入/回读失败不会删除已经完成的导入副本，也不会返回成功路径，提示导入数据仍保留。未完成的导入仍按原有规则清理。应用内保存及系统另存流程不因来源未知而清除用户数据。
 
-共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥导出内容副本或已生成的 HTML/PDF 产物，不重定向当前标签或清除其脏状态、恢复草稿和待审内容。存在暂存资源时前端明确失败并保留原草稿与资源；原生还会对已封存的 Markdown/TXT 快照运行同一资源解析器，存在相对图片时在打开保存选择器前拒绝裸正文导出，说明改用 HTML/PDF，避免暗示图片已随 Markdown 导出。此临时限制不拦截无相对图片的文档或 HTML/PDF 产物，后续仍需实现文档和图片一起导出。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
+共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥导出内容副本或已生成的 HTML/PDF/EPUB 产物，不重定向当前标签或清除其脏状态、恢复草稿和待审内容。存在暂存资源时前端明确失败并保留原草稿与资源；原生还会对已封存的 Markdown/TXT 快照运行同一资源解析器，存在相对图片时在打开保存选择器前拒绝裸正文导出，说明改用 HTML/PDF，避免暗示图片已随 Markdown 导出。此临时限制不拦截无相对图片的文档或 HTML/PDF/EPUB 产物，后续仍需实现文档和图片一起导出。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
+
+移动 EPUB 导出使用现有冻结快照和本进程 EPUB writer，返回副本产物，不调用桌面对话框。待审内容须先由用户在审阅中处理；缺少受管字体、图片或图表资源时明确失败，不生成缺资源的“成功”文件。前端验证冻结 ID、`application/epub+zip`、大小、SHA-256 和 OCF 基础标记，原生仍只负责受限分块及封存摘要回读，不在主线程解压 EPUB。产物验证与两端 host 回归步骤见 [移动 EPUB 检查说明](../ios/test/README-mobile-epub.md)。host 检查不代表系统 picker 或真实提供方验收已完成。
 
 另存数据只经 `WebMessagePort` 传输，端口通过精确 loopback origin 的 `postWebMessage` 交付给 Reader 主 frame，不使用 Java 对象接口，不把内容、口令或 URI 写入 URL 或日志。单文件最多 32 MiB，每块最多 32 KiB；宿主独立核对大小、严格字段、序号与完整性。快照只写入应用私有缓存，成功、失败、取消、导航或活动销毁后清理；进程异常退出留下的快照在下次内核启动前清理。系统选择器结果绑定对应快照，过期结果不能写出后来的草稿。未使用持久 URI 授权或全盘存储权限。
 

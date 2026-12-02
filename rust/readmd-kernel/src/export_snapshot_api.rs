@@ -94,7 +94,7 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
     let outcome=crate::speech::with_cancel(guard.checker(),||{
         let meta=authorized_snapshot(app,id)?;
         let format=meta["format"].as_str().unwrap_or("");
-        if !matches!(format,"html"|"pdf"){return Err(error("unsupported_format"));}
+        if !matches!(format,"html"|"pdf"|"epub"){return Err(error("unsupported_format"));}
         if meta["state"]!="prepared"||meta["discarded"]==true{return Err(error("export_snapshot_unavailable"));}
         if meta["pending_count"].as_u64()!=Some(0){return Err(error("export_snapshot_consent_required"));}
         if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
@@ -137,6 +137,9 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
             if !bytes.starts_with(b"%PDF-"){return Err(error("export_snapshot_render_failed"));}
             let document=lopdf::Document::load_mem(&bytes).map_err(|_|error("export_snapshot_render_failed"))?;
             Some(copy_pdf_page_count(&document)?)
+        }else if format=="epub"{
+            verify_epub_copy(&bytes)?;
+            None
         }else{
             if bytes.is_empty()||!bytes.starts_with(b"<!DOCTYPE html>")||std::str::from_utf8(&bytes).is_err(){
                 return Err(error("export_snapshot_render_failed"));
@@ -166,11 +169,12 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
         // frozen snapshot's pending set controls copy eligibility.
         use base64::Engine;
         let mut response=json!({"ok":true,"snapshot_id":id,"format":format,
-            "mime":if format=="pdf"{"application/pdf"}else{"text/html;charset=utf-8"},
+            "mime":match format{"pdf"=>"application/pdf","epub"=>"application/epub+zip",_=>"text/html;charset=utf-8"},
             "encoding":"base64","size":bytes.len(),"sha256":hash(&bytes),
             "bytes_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
             "exported_copy":true,"artifact_only":true,"warn_items":warnings});
         if let Some(pages)=pages{response["pages"]=json!(pages);response["mode"]=json!("artifact");}
+        if format=="epub"{response["mode"]=json!("artifact");}
         Ok(response)
     });
     if guard.is_cancelled(){return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
@@ -194,6 +198,15 @@ fn copy_pdf_page_count(document:&lopdf::Document)->ApiResult<usize>{
 fn render_copy_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path,
     pdf:Option<&crate::export_preview::Artifact>)->Result<crate::mdexport::ExportResult,String>{
     if frozen.format=="html"{return render_html_artifact(app,frozen,output);}
+    if frozen.format=="epub"{
+        let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
+            .map_err(|_|"export_snapshot_invalid_request".to_string())?;
+        if resolved.values()!=&frozen.options{return Err("export_snapshot_invalid_request".into());}
+        // Fresh output in this request's private directory, never a preview
+        // cache, user-selected path, or externally supplied ZIP archive.
+        return crate::mdexport::export_document_with_resolved_options("epub",&frozen.content,&frozen.base_dir.to_string_lossy(),
+            &output.to_string_lossy(),&resolved,&frozen.name,&frozen.assets_dir,&app.paths.data_dir);
+    }
     if frozen.format!="pdf"{return Err("unsupported_format".into());}
     let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
         .map_err(|_|"export_snapshot_invalid_request".to_string())?;
@@ -210,6 +223,24 @@ fn render_copy_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,out
     fs::write(output,&bytes).map_err(|_|"export_snapshot_persistence_failed".to_string())?;
     Ok(crate::mdexport::ExportResult{ok:true,path:None,size:Some(bytes.len()as u64),
         warns:Some(artifact.warnings.clone()),error:None,canceled:Some(false)})
+}
+// This endpoint only consumes its own trusted EPUB writer. Keep its OCF/ZIP32
+// framing explicit without reusing the permissive, unbounded Office importer
+// or introducing another general ZIP decoder into mobile export.
+fn verify_epub_copy(bytes:&[u8])->ApiResult<()>{
+    let invalid=||error("export_snapshot_output_unverified");
+    if bytes.len()<80{return Err(invalid());}
+    let u16_at=|at|u16::from_le_bytes(bytes[at..at+2].try_into().unwrap())as usize;
+    let u32_at=|at|u32::from_le_bytes(bytes[at..at+4].try_into().unwrap())as usize;
+    let end=bytes.len()-22;
+    if &bytes[..4]!=b"PK\x03\x04"||u16_at(6)&!0x800!=0||u16_at(8)!=0||u32_at(18)!=20||u32_at(22)!=20
+        ||u16_at(26)!=8||u16_at(28)!=0||&bytes[30..58]!=b"mimetypeapplication/epub+zip"
+        ||&bytes[end..end+4]!=b"PK\x05\x06"||u16_at(end+4)!=0||u16_at(end+6)!=0||u16_at(end+20)!=0
+        ||u16_at(end+10)<3||u16_at(end+8)!=u16_at(end+10){return Err(invalid());}
+    let directory=u32_at(end+16);let size=u32_at(end+12);
+    if directory<58||directory.checked_add(size)!=Some(end)||directory.checked_add(46).is_none_or(|n|n>end)
+        ||&bytes[directory..directory+4]!=b"PK\x01\x02"{return Err(invalid());}
+    Ok(())
 }
 fn render_html_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path)->Result<crate::mdexport::ExportResult,String>{
     let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())

@@ -9,11 +9,13 @@ final class MobileSave {
     private var written = 0
     private var nextChunk = 0
     private var handle: FileHandle?
+    private var transferDigest = SHA256()
+    private var sealedDigest: Data?
     private(set) var ready = false
     static let limit = 32 * 1024 * 1024
 
     init(name: String, size: Int) throws {
-        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt", "pdf", "html", "htm"]
+        let allowed = ["md", "markdown", "mdown", "mkd", "mdx", "txt", "pdf", "html", "htm", "epub"]
         guard size >= 0, size <= Self.limit, !name.isEmpty, name.count <= 180,
               !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
@@ -38,6 +40,7 @@ final class MobileSave {
               let data = Data(base64Encoded: base64), !data.isEmpty, data.count <= 32768,
               written + data.count <= expected else { throw CocoaError(.fileWriteUnknown) }
         try handle.write(contentsOf: data)
+        transferDigest.update(data: data)
         written += data.count
         nextChunk += 1
     }
@@ -47,31 +50,43 @@ final class MobileSave {
         try handle.synchronize()
         try handle.close()
         self.handle = nil
+        sealedDigest = Data(transferDigest.finalize())
         ready = true
     }
 
     func verify(_ destination: URL) throws {
-        guard ready else { throw CocoaError(.fileReadUnknown) }
+        guard ready, let sealedDigest else { throw CocoaError(.fileReadUnknown) }
         let acquired = destination.startAccessingSecurityScopedResource()
         defer { if acquired { destination.stopAccessingSecurityScopedResource() } }
         var failure: NSError?
         var match = false
         NSFileCoordinator().coordinate(readingItemAt: destination, options: [], error: &failure) { actual in
-            do { match = try Self.digest(actual) == Self.digest(file) } catch { match = false }
+            do { match = try Self.digest(actual, expected: expected) == sealedDigest } catch { match = false }
         }
         guard failure == nil, match else { throw CocoaError(.fileReadUnknown) }
     }
 
-    private static func digest(_ url: URL) throws -> Data {
+    var mimeType: String {
+        switch file.pathExtension.lowercased() {
+        case "epub": return "application/epub+zip"
+        case "pdf": return "application/pdf"
+        case "html", "htm": return "text/html"
+        case "txt": return "text/plain"
+        default: return "text/markdown"
+        }
+    }
+
+    private static func digest(_ url: URL, expected: Int) throws -> Data {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
         var hash = SHA256()
         var total = 0
         while let data = try input.read(upToCount: 32768), !data.isEmpty {
             total += data.count
-            guard total <= limit else { throw CocoaError(.fileReadTooLarge) }
+            guard total <= limit, total <= expected else { throw CocoaError(.fileReadTooLarge) }
             hash.update(data: data)
         }
+        guard total == expected else { throw CocoaError(.fileReadUnknown) }
         return Data(hash.finalize())
     }
 

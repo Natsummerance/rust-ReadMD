@@ -2912,6 +2912,7 @@
   "export.previewFailed": "预览生成失败",
   "export.pdfPreviewUnavailable": "当前设备暂不支持 PDF 页面预览。",
   "export.pdfSaveWithoutPreview": "仍可通过系统另存导出 PDF 副本。",
+  "export.mobileFormatUnavailable": "当前设备暂不支持另存此格式。请导出 HTML、PDF 或 EPUB，或使用桌面版；草稿仍保留。",
   "export.previewGenerating": "正在生成文档预览…",
   "export.renderFailed": "无法完成或验证导出。请检查导出设置和资源。",
   "export.resourceMissing": "导出所需的资源缺失。请恢复资源后重试。",

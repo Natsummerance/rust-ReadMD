@@ -1929,14 +1929,21 @@ async function ensureModule(name, timeoutMs) {
    Installing adds an engine to the user's profile, never to a document folder. */
 (function(){
   const t=(key,params)=>window.i18n.t(key,params);
-  let active=null;
-  function failure(error){const code=error?.message,key='error.'+code,result=Error(typeof code==='string'&&/^[a-z_0-9]+$/.test(code)&&t(key)!==key?code:'capability_install_failed');result.retryable=Boolean(error?.retryable||error instanceof TypeError||error instanceof SyntaxError);return result;}
+  let active=null,managedMutationUnsupported=false;
+  const mutationReason='managed_mutation_unsupported',unavailableCode='capability_install_unavailable';
+  const packMutations=new Set(['install','uninstall','repair','download','import','upload_start','upload_finish','uninstall_start']);
+  // The mobile host currently permits verified resource reads, not managed
+  // package writes. This policy never supplies an installed/ready status.
+  const canManagePacks=()=>window.READMD_MOBILE!==true&&!managedMutationUnsupported;
+  const unavailable=()=>Object.assign(Error(unavailableCode),{reason:mutationReason});
+  function failure(error){const code=error?.message,key='error.'+code,result=Error(code===unavailableCode||typeof code==='string'&&/^[a-z_0-9]+$/.test(code)&&t(key)!==key?code:'capability_install_failed');if(typeof error?.reason==='string'&&/^[a-z_0-9]+$/.test(error.reason))result.reason=error.reason;result.retryable=Boolean(error?.retryable||error instanceof TypeError||error instanceof SyntaxError);return result;}
   const catalogEntries = new Map();
   function translated(key) {
     if (!key) return '';
     const value = t(key);
     return value && value !== key ? value : '';
   }
+  const installUnavailableMessage=()=>translated('error.'+unavailableCode)||'Installing or removing capability packs is not supported on this device yet.';
   function label(value) {
     const entry = typeof value === 'string' ? catalogEntries.get(value) || {id:value} : value;
     return translated(entry.labelKey) || entry.name || translated('capability.' + entry.id + '.name') || entry.id;
@@ -1945,12 +1952,18 @@ async function ensureModule(name, timeoutMs) {
     return translated(entry.descriptionKey) || entry.description || '';
   }
   async function request(body) {
+    if(packMutations.has(body.action)&&!canManagePacks())throw unavailable();
     try {
       const r = await apiFetch('/api/capabilities/packs', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
       });
       const data = await r.json();
-      if (!r.ok || !data.ok) throw Error(data.error_code || 'capability_install_failed');
+      if (!r.ok || !data.ok) {
+        const error=Error(data.error_code||'capability_install_failed');
+        if(typeof data.reason==='string'&&/^[a-z_0-9]+$/.test(data.reason))error.reason=data.reason;
+        if(error.reason===mutationReason){managedMutationUnsupported=true;throw unavailable();}
+        throw error;
+      }
       if (body.action === 'catalog' && Array.isArray(data.packs)) {
         catalogEntries.clear();
         for (const entry of data.packs) catalogEntries.set(entry.id, entry);
@@ -1970,6 +1983,7 @@ async function ensureModule(name, timeoutMs) {
     for(;;){onProgress(d);if(d.phase==='ready'||d.phase==='removed')return d;if(d.phase==='cancelled')throw Error('cancelled');if(d.phase==='error')throw Error(d.error_code||'capability_install_failed');await sleep(250);d=await retryNetwork(()=>request({action:'download_status',job:d.job}));}
   }
   async function uninstall(id,hooks={}){
+    if(!canManagePacks())throw unavailable();
     const started=await request({action:'uninstall_start',id});
     hooks.onJob?.(started.job,()=>request({action:'cancel_download',job:started.job}));
     const done=await settle(started,hooks.onProgress);
@@ -1979,6 +1993,7 @@ async function ensureModule(name, timeoutMs) {
     return done.result;
   }
   async function upload(file,id='',hooks={}){
+    if(!canManagePacks())throw unavailable();
     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>2*1024*1024*1024)throw Error('capability_pack_invalid');
     const prefix=new Uint8Array(await file.slice(0,12).arrayBuffer()),stream=prefix.length===12&&new TextDecoder().decode(prefix.slice(0,8))==='RMDPKG2\n';
     if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
@@ -2011,7 +2026,8 @@ async function ensureModule(name, timeoutMs) {
   function ready(id){if(id==='pdfium'||id==='ocr'){state.modules[id==='pdfium'?'pdf_editor':'ocr']='ready';updateModuleUi();}window.dispatchEvent(new CustomEvent('readmd:capability-installed',{detail:{id}}));}
   async function ensure(id){
     if(active)return active.id===id?active.promise:false;
-    try{const status=await request({action:'status',id});if(status.ready||status.installed)return true;if(status.busy){showToast(t('error.'+(status.busy_code||'capability_install_busy')));return false;}}catch(_){/* catalog explains an unavailable platform */}
+    try{const status=await request({action:'status',id});if(status.ready||status.installed)return true;if(status.busy){showToast(t('error.'+(status.busy_code||'capability_install_busy')));return false;}}catch(error){if(error.message===unavailableCode){showToast(installUnavailableMessage());return false;}/* catalog explains an unavailable platform */}
+    if(!canManagePacks()){showToast(installUnavailableMessage());return false;}
     let entry;
     try{entry=(await request({action:'catalog'})).packs.find(p=>p.id===id&&p.available);}catch(_){showToast(t('error.capability_catalog_invalid'));return false;}
     if(!entry){showToast(t('error.capability_pack_unavailable'));return false;}
@@ -2034,7 +2050,7 @@ async function ensureModule(name, timeoutMs) {
     let busy=false,job=null,finished=false,cancelRequested=false,abortUpload=null;
     function finish(value){if(finished)return;finished=true;window.ReadMDModal.close(modal);window.ReadMDModal.setGuard(modal.id,null);modal.remove();active=null;if(value)ready(id);resolve(value);}
     function working(value){busy=value;install.disabled=value;offline.disabled=value;progress.hidden=!value;modal.dataset.modalEsc=value?'off':'on';if(value){cancelRequested=false;abortUpload=null;progress.removeAttribute('value');status.textContent=t('plugin.installing');}cancel.disabled=false;}
-    function failed(error){if(finished)return;if(error.message==='cancelled'){finish(false);return;}working(false);job=null;status.textContent=t('error.'+failure(error).message);install.textContent=t('plugin.retry');}
+    function failed(error){if(finished)return;if(error.message==='cancelled'){finish(false);return;}if(error.message===unavailableCode){showToast(installUnavailableMessage());finish(false);return;}working(false);job=null;status.textContent=t('error.'+failure(error).message);install.textContent=t('plugin.retry');}
     window.ReadMDModal.setGuard(modal.id,()=>{if(busy)return false;finish(false);return false;});
     cancel.onclick=async()=>{
       if(!busy){finish(false);return;}
@@ -2081,7 +2097,7 @@ async function ensureModule(name, timeoutMs) {
       :needsFonts(content+JSON.stringify(options||{}));
     return !required||await ensure('fonts');
   }
-  window.ReadMDCapabilities={ensure,request,size,upload,uninstall,ensurePublication,label,description};
+  window.ReadMDCapabilities={ensure,request,size,upload,uninstall,ensurePublication,label,description,canManagePacks,installUnavailableMessage};
 })();
 
 ;
@@ -17183,11 +17199,72 @@ window.ReadMDProviderSave = (() => {
     } finally { if (attempt) attempt.inFlight = false; await access?.release(); }
   }
 
+  const maxCopyBytes = 32 * 1024 * 1024;
+  function copyEncoding(label) {
+    const key = String(label || 'utf-8').trim().toLowerCase().replace(/_/g, '-');
+    const aliases = {
+      '': 'utf-8', utf8: 'utf-8', 'utf8-sig': 'utf-8-sig', 'utf-8-bom': 'utf-8-sig',
+      'utf-16': 'utf-16-le', utf16: 'utf-16-le', 'utf-16le': 'utf-16-le', 'utf-16be': 'utf-16-be',
+      cp936: 'gbk', gb2312: 'gbk', 'gb-2312': 'gbk', 'euc-cn': 'gbk', 'x-gbk': 'gbk',
+      'big5-hkscs': 'big5', cp950: 'big5', 'windows-1252': 'cp1252',
+      latin1: 'latin-1', 'iso-8859-1': 'latin-1', 'iso8859-1': 'latin-1', l1: 'latin-1', 'us-ascii': 'ascii'
+    };
+    return Object.hasOwn(aliases, key) ? aliases[key] : key;
+  }
+  function copyLineEnding(text) {
+    let lf = false, cr = false, crlf = false;
+    for (let at = 0; at < text.length; at++) {
+      if (text[at] === '\r') { if (text[at + 1] === '\n') { crlf = true; at++; } else cr = true; }
+      else if (text[at] === '\n') lf = true;
+    }
+    return Number(lf) + Number(cr) + Number(crlf) > 1 ? 'mixed' : crlf ? 'crlf' : cr ? 'cr' : lf ? 'lf' : 'none';
+  }
+  async function copyDigest(bytes) {
+    if (!window.crypto?.subtle) throw new Error(invalidResponseMessage());
+    return Array.from(new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  async function nativeCopyBlob(frozen, selectedEncoding = null) {
+    if (typeof frozen.content !== 'string') throw new Error(invalidResponseMessage());
+    const source = new TextEncoder().encode(frozen.content);
+    if (source.byteLength > maxCopyBytes) throw new Error(invalidResponseMessage());
+    const revision = await copyDigest(source), encoding = selectedEncoding || copyEncoding(frozen.encoding);
+    const lineEnding = copyLineEnding(frozen.content), format = /\.txt$/i.test(frozen.name || '') ? 'text' : 'markdown';
+    const response = await apiFetch('/api/document/encode-copy', { method: 'POST', headers: {
+      'Content-Type': 'application/octet-stream', 'X-ReadMD-Copy-Encoding': encoding,
+      'X-ReadMD-Copy-Revision': revision, 'X-ReadMD-Copy-Line-Ending': lineEnding, 'X-ReadMD-Copy-Format': format }, body: source });
+    const result = await response.json();
+    if (!response.ok || result?.ok !== true) {
+      if (result?.error_code === 'encoding_unrepresentable' && encoding !== 'utf-8') {
+        const accepted = await confirmAction({ title: window.i18n.t('dialog.encodingTitle'),
+          message: window.i18n.t('dialog.encodingMessage', { encoding, char: result.char || '' }),
+          confirmText: window.i18n.t('dialog.encodingUseUtf8'), cancelText: window.i18n.t('common.cancel') });
+        if (!accepted) return null;
+        // The choice applies only to this copy of the same frozen body. The
+        // original tab's encoding, live edits and review remain untouched.
+        return nativeCopyBlob(frozen, 'utf-8');
+      }
+      if (['encoding_unrepresentable', 'copy_encoding_not_lossless', 'unsupported_encoding'].includes(result?.error_code)) {
+        throw new Error(chinese() ? '当前编码无法无损保存这些内容。草稿和审阅已保留。'
+          : 'The current encoding cannot preserve this content without loss. Draft and review are retained.');
+      }
+      throw new Error(invalidResponseMessage());
+    }
+    const charset = { 'utf-8-sig': 'utf-8', 'utf-16-le': 'utf-16le', 'utf-16-be': 'utf-16be', cp1252: 'windows-1252', 'latin-1': 'iso-8859-1', ascii: 'us-ascii' }[encoding] || encoding;
+    const mime = (format === 'text' ? 'text/plain' : 'text/markdown') + ';charset=' + charset;
+    if (result.revision !== revision || result.encoding !== encoding || result.line_ending !== lineEnding || result.format !== format ||
+        result.mime !== mime || result.transfer_encoding !== 'base64' || !Number.isSafeInteger(result.size) || result.size < 0 || result.size > maxCopyBytes ||
+        typeof result.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(result.sha256) || typeof result.bytes_base64 !== 'string' ||
+        result.bytes_base64.length !== Math.ceil(result.size / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(result.bytes_base64)) throw new Error(invalidResponseMessage());
+    const binary = atob(result.bytes_base64), bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    if (bytes.byteLength !== result.size || await copyDigest(bytes) !== result.sha256) throw new Error(invalidResponseMessage());
+    return new Blob([bytes], { type: mime });
+  }
+
   async function saveNativeCopySnapshot(snapshot, options) {
     if (snapshot.tab?.mode === 'office-preview') return false;
     const prepared = snapshot.reviewPrepared === true;
-    const frozen = { ...snapshot, dir: snapshot.dir ?? snapshot.tab?.dir ?? '',
-      assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(asset => ({ ...asset })) : [] };
+    const frozen = Object.freeze({ ...snapshot, dir: snapshot.dir ?? snapshot.tab?.dir ?? '',
+      assets: Array.isArray(snapshot.assets) ? snapshot.assets.map(asset => ({ ...asset })) : [] });
     const head = window.ReadMDReview?.snapshot?.(snapshot.tab) || snapshot.tab?._recoveryReview;
     const review = head ? { document_id: head.document_id, generation: head.generation,
       review_revision: head.review_revision, revision: head.revision } : null;
@@ -17203,7 +17280,8 @@ window.ReadMDProviderSave = (() => {
       // this exact body and its acknowledged watermark before opening Files.
       if (!window.ReadMDRecovery?.preserveNativeCopy || await window.ReadMDRecovery.preserveNativeCopy(frozen, review) !== true) throw new Error(recoveryFailureMessage());
       const suggested = String(frozen.name || 'document.md').replace(/[\\/]/g, '_');
-      const blob = new Blob([frozen.content], { type: 'text/markdown;charset=utf-8' });
+      const blob = await nativeCopyBlob(frozen);
+      if (!blob) return false;
       const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
       if (!outcome || outcome.canceled) return false;
       if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));
@@ -33356,8 +33434,11 @@ function renderNativeExportCapabilityRequired(generation) {
   const missing = nativeExportPreview.missingCapability;
   if (!missing) return;
   const mobilePdfPreview = window.READMD_MOBILE === true && state.export.fmt === 'pdf' && missing.id === 'pdfium';
+  const mutable = window.ReadMDCapabilities?.canManagePacks?.() ?? (window.READMD_MOBILE !== true);
+  const installUnavailable = window.ReadMDCapabilities?.installUnavailableMessage?.() || _t('error.capability_install_unavailable');
   const messageText = mobilePdfPreview ? _t('export.pdfPreviewUnavailable') +
-    (typeof window.ReadMDNativeSaveDocument === 'function' ? ' ' + _t('export.pdfSaveWithoutPreview') : '') : _t('error.' + missing.code);
+    (typeof window.ReadMDNativeSaveDocument === 'function' ? ' ' + _t('export.pdfSaveWithoutPreview') : '') : !mutable
+      ? (missing.id === 'fonts' ? _t('capability.fontsMissing') + ' ' : '') + installUnavailable : _t('error.' + missing.code);
   const card = $('export-preview-card');
   let status = $('export-preview-capability');
   if (card && !status) {
@@ -33373,7 +33454,7 @@ function renderNativeExportCapabilityRequired(generation) {
     host.append(message);
     // Mobile PDF generation does not need the desktop page-image renderer.
     // Keep the system export action available without offering an unsupported pack.
-    if (mobilePdfPreview) continue;
+    if (mobilePdfPreview || !mutable) continue;
     const install = document.createElement('button'); install.type = 'button'; install.className = 'tb-btn'; install.textContent = _t('capability.installContinue');
     install.onclick = async event => {
       event.stopPropagation();
@@ -34699,25 +34780,42 @@ async function commitReviewExport(frozen, taskId) {
   return result;
 }
 
+// Only the trusted frozen writer produces this ZIP32 profile. Native hosts
+// verify the sealed transfer and destination bytes; no mobile ZIP extraction.
+function mobileEpubSignature(bytes) {
+  if (bytes.length < 80) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = at => view.getUint16(at, true), u32 = at => view.getUint32(at, true);
+  const end = bytes.length - 22;
+  if (u32(0) !== 0x04034b50 || (u16(6) & ~0x800) || u16(8) !== 0 || u32(18) !== 20 || u32(22) !== 20
+      || u16(26) !== 8 || u16(28) !== 0
+      || String.fromCharCode(...bytes.subarray(30, 58)) !== 'mimetypeapplication/epub+zip'
+      || u32(end) !== 0x06054b50 || u16(end + 4) || u16(end + 6) || u16(end + 20)
+      || u16(end + 10) < 3 || u16(end + 8) !== u16(end + 10)) return false;
+  const directory = u32(end + 16), size = u32(end + 12);
+  return directory >= 58 && directory + size === end && directory + 46 <= end && u32(directory) === 0x02014b50;
+}
+
 async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, format) {
   try {
     const current = () => epoch === exportOpenEpoch && state.export.fmt === format;
     if (!current()) return { ok: false, canceled: true };
-    if (!['pdf', 'html'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
+    if (!['pdf', 'html', 'epub'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
     if (typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
     let data;
-    // Both formats require a frozen, non-committing artifact receipt. A PDF
+    // Every format requires a frozen, non-committing artifact receipt. A PDF
     // page preview and a native readback alone cannot prove its snapshot identity.
     try { data = await exportSnapshotRequest('artifact', { snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }); }
     catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
     if (data.canceled === true) return { ok: false, canceled: true };
     const limit = 32 * 1024 * 1024;
-    const encoded = data.bytes_base64, mime = format === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8';
+    const encoded = data.bytes_base64, mime = { pdf: 'application/pdf', html: 'text/html;charset=utf-8', epub: 'application/epub+zip' }[format];
     if (data.ok !== true || data.format !== format || typeof encoded !== 'string' || !encoded.length
         || typeof data.snapshot_id !== 'string' || !data.snapshot_id || data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== mime
         || data.exported_copy !== true || data.artifact_only !== true || !Number.isSafeInteger(data.size) || data.size < 1
         || !/^[a-f0-9]{64}$/.test(data.sha256 || '')
-        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)) throw exportSnapshotFailure('export_snapshot_output_unverified');
+        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)
+        || format === 'epub' && data.mode !== 'artifact') throw exportSnapshotFailure('export_snapshot_output_unverified');
     if (data.size > limit) throw exportSnapshotFailure('review_budget');
     if (encoded.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
     if (encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -34726,6 +34824,7 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     if (binary.length > limit) throw exportSnapshotFailure('review_budget');
     if (format === 'pdf' && !binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const bytes = Uint8Array.from(binary, value => value.charCodeAt(0));
+    if (format === 'epub' && !mobileEpubSignature(bytes)) throw exportSnapshotFailure('export_snapshot_output_unverified');
     if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
     if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
@@ -34781,10 +34880,17 @@ function runExport() {
 }
 
 async function runExportOnce(taskId, task = null) {
+  const fmt = state.export.fmt;
+  if (window.READMD_MOBILE === true && !['pdf', 'html', 'epub'].includes(fmt)) {
+    const message = i18n.t('export.mobileFormatUnavailable');
+    const result = $('export-result');
+    if (result) { result.textContent = message; result.className = 'export-result err'; result.title = message; }
+    showToast(message);
+    return false;
+  }
   if (!validateEpubNumericControls(true)) return false;
   if(window.ReadMDPublication?.lineSpacing.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.tracking.validateExport($('export-opts'),true)===false||window.ReadMDPublication?.baseline.validateExport($('export-opts'),true)===false)return false;
-  const fmt = state.export.fmt;
-  const mobileCopy = ['pdf', 'html'].includes(fmt) && window.READMD_MOBILE === true;
+  const mobileCopy = ['pdf', 'html', 'epub'].includes(fmt) && window.READMD_MOBILE === true;
   const mobileEpoch = exportOpenEpoch;
   const mobileCurrent = () => mobileEpoch === exportOpenEpoch && state.export.fmt === fmt;
   const layoutFormat = imageExport(fmt) ? 'pdf' : fmt;
@@ -35577,12 +35683,15 @@ function exportPaperSize(page) {
     return d;
   }
   let capabilityPanelRefresh=null,capabilityPanelOperation=null,capabilityPanelGeneration=0;
+  const canManageCapabilityPacks=()=>window.ReadMDCapabilities?.canManagePacks?.()??window.READMD_MOBILE!==true;
+  const capabilityInstallUnavailable=()=>window.ReadMDCapabilities?.installUnavailableMessage?.()||t('error.capability_install_unavailable');
+  const capabilityErrorMessage=error=>error?.message==='capability_install_unavailable'?capabilityInstallUnavailable():t('error.'+error.message);
   function syncCapabilityPanelBusy(){
-    const row=document.getElementById('plugin-capability-pack'),busy=!!(capabilityPanelRefresh||capabilityPanelOperation);
-    if(row){row.setAttribute('aria-busy',String(busy));for(const button of row.querySelectorAll('button[data-capability-action]'))button.disabled=busy||button.dataset.capabilityBusy==='true';}
-    const offline=document.getElementById('plugin-offline-pack');if(offline)offline.disabled=busy;
+    const row=document.getElementById('plugin-capability-pack'),busy=!!(capabilityPanelRefresh||capabilityPanelOperation),mutable=canManageCapabilityPacks();
+    if(row){row.setAttribute('aria-busy',String(busy));for(const button of row.querySelectorAll('button[data-capability-action]'))button.disabled=busy||!mutable||button.dataset.capabilityBusy==='true';}
+    const offline=document.getElementById('plugin-offline-pack');if(offline){offline.disabled=busy||!mutable;offline.hidden=!mutable;offline.classList.toggle('hidden',!mutable);}
   }
-  function capabilityActionAllowed(button,data){return button.isConnected&&!button.disabled&&!data.busy&&!capabilityPanelRefresh&&!capabilityPanelOperation;}
+  function capabilityActionAllowed(button,data){return canManageCapabilityPacks()&&button.isConnected&&!button.disabled&&!data.busy&&!capabilityPanelRefresh&&!capabilityPanelOperation;}
   async function runCapabilityPanelOperation(action){
     if(capabilityPanelOperation)return false;
     const previous=capabilityPanelRefresh?.promise;
@@ -35611,12 +35720,14 @@ function exportPaperSize(page) {
     const results=await Promise.allSettled(entries.map(p=>packRequest({action:'status',id:p.id})));
     if(generation!==capabilityPanelGeneration||capabilityPanelOperation||row!==document.getElementById('plugin-capability-pack'))return false;
     row.replaceChildren();row.classList.remove('hidden');
+    const mutable=canManageCapabilityPacks();
+    if(!mutable){const note=document.createElement('p');note.className='hint';note.setAttribute('role','status');note.textContent=capabilityInstallUnavailable();row.append(note);}
     for(let i=0;i<results.length;i++){
       const result=results[i],item=document.createElement('div');item.className='plugin-capability-item';row.append(item);
-      if(result.status!=='fulfilled'){item.textContent=t('error.'+result.reason.message);continue;}
+      if(result.status!=='fulfilled'){item.textContent=capabilityErrorMessage(result.reason);continue;}
       const data=result.value,entry=entries[i],engine=window.ReadMDCapabilities.label(entry),name=document.createElement('details');name.className='plugin-capability-details';const summary=document.createElement('summary'),title=document.createElement('strong');title.textContent=engine+' · '+t(data.busy?'error.'+(data.busy_code||'capability_install_busy'):data.installed?'plugin.installed':'plugin.notInstalled');summary.append(title);const purpose=document.createElement('p');purpose.textContent=window.ReadMDCapabilities.description(entry);purpose.hidden=!purpose.textContent;const sizes=document.createElement('p'),installed=window.ReadMDCapabilities.size(entry.installedBytes);sizes.textContent=entry.delivery==='bundled'?t('capability.core.name')+' · '+installed:t('capability.sizes',{download:window.ReadMDCapabilities.size(entry.downloadBytes),installed});name.append(summary,purpose,sizes);item.append(name);
-      if(!data.installed){const install=document.createElement('button');install.type='button';install.className='tb-btn';install.dataset.capabilityAction='install';install.dataset.capabilityBusy=String(!!data.busy);install.textContent=t('plugin.install');install.id='plugin-capability-install-'+data.id;install.onclick=async()=>{if(!capabilityActionAllowed(install,data))return;await runCapabilityPanelOperation(()=>window.ReadMDCapabilities.ensure(data.id));};item.append(install);}
-      if(data.present){const remove=document.createElement('button');remove.type='button';remove.className='tb-btn';remove.id=data.id==='pdfium'?'plugin-capability-uninstall':'plugin-capability-uninstall-'+data.id;remove.textContent=t('plugin.uninstall');remove.onclick=async()=>{
+      if(!data.installed&&mutable){const install=document.createElement('button');install.type='button';install.className='tb-btn';install.dataset.capabilityAction='install';install.dataset.capabilityBusy=String(!!data.busy);install.textContent=t('plugin.install');install.id='plugin-capability-install-'+data.id;install.onclick=async()=>{if(!capabilityActionAllowed(install,data))return;await runCapabilityPanelOperation(()=>window.ReadMDCapabilities.ensure(data.id));};item.append(install);}
+      if(data.present&&mutable){const remove=document.createElement('button');remove.type='button';remove.className='tb-btn';remove.id=data.id==='pdfium'?'plugin-capability-uninstall':'plugin-capability-uninstall-'+data.id;remove.textContent=t('plugin.uninstall');remove.onclick=async()=>{
         if(!capabilityActionAllowed(remove,data))return;
         try{const result=await runCapabilityPanelOperation(async()=>{
         if(!await confirmAction({title:t('plugin.uninstall'),message:t('capability.uninstallConfirm',{name:engine}),confirmText:t('plugin.uninstall'),cancelText:t('common.cancel'),danger:true}))return;
@@ -35632,21 +35743,23 @@ function exportPaperSize(page) {
         try{return await window.ReadMDCapabilities.uninstall(data.id,{onJob:(_job,action)=>{cancelTask=action;if(cancelRequested)requestCancel();},onProgress:paint});}
         finally{operation.remove();}
         });if(result)showToast(t(result.cleanup_pending?'capability.cleanupPending':'plugin.uninstallSuccess',{name:engine}));}
-        catch(error){if(error.message!=='cancelled')showToast(t('error.'+error.message));}
+        catch(error){if(error.message!=='cancelled')showToast(capabilityErrorMessage(error));}
       };remove.dataset.capabilityAction='uninstall';remove.dataset.capabilityBusy=String(!!data.busy);item.append(remove);}
     }
     return true;
-    }catch(error){if(generation===capabilityPanelGeneration&&!capabilityPanelOperation){row.textContent=t('error.'+error.message);row.classList.remove('hidden');}return false;}
+    }catch(error){if(generation===capabilityPanelGeneration&&!capabilityPanelOperation){row.textContent=capabilityErrorMessage(error);row.classList.remove('hidden');}return false;}
     })().finally(()=>{if(capabilityPanelRefresh===pending)capabilityPanelRefresh=null;syncCapabilityPanelBusy();});
     return pending.promise;
   };
   window.installOfflineCapabilityPack=async()=>{
+    if(!canManageCapabilityPacks()){showToast(capabilityInstallUnavailable());return false;}
     if(capabilityPanelOperation||capabilityPanelRefresh)return;
     const install=async picked=>{if(!picked)return;try{const installed=await packRequest({action:'install',path:picked});showToast(t('capability.packInstalled',{name:window.ReadMDCapabilities.label(installed.id)}));}catch(error){showToast(t('error.'+error.message));}};
     if(hasPy){await runCapabilityPanelOperation(async()=>install(await py.choose_any_file()));return;}
     const input=document.createElement('input');input.type='file';input.accept='.readmd-pack';input.onchange=async()=>{const file=input.files?.[0];if(!file||capabilityPanelOperation)return;await runCapabilityPanelOperation(async()=>{try{const installed=await window.ReadMDCapabilities.upload(file);showToast(t('capability.packInstalled',{name:window.ReadMDCapabilities.label(installed.id)}));}catch(error){showToast(t('error.'+error.message));}});};input.click();
   };
   document.getElementById('plugin-offline-pack')?.addEventListener('click',()=>window.installOfflineCapabilityPack().catch(()=>showToast(t('error.capability_pack_invalid'))));
+  syncCapabilityPanelBusy();
   window.addEventListener('readmd:language-changed',()=>{if(!document.getElementById('plugin-modal')?.classList.contains('hidden'))window.refreshOfflineCapabilityPack();if(session){updateReadingMode();const original=$pdf('font').querySelector('option[value=""]');if(original)original.textContent=t('pdf.originalFont');}});
   window.openPdfEditor=choose;
   document.getElementById('btn-pdf-edit')?.addEventListener('click',choose);

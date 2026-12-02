@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 
 const read = name => fs.readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
 const tabsSource = read('assets/js/core/tabs.js');
@@ -17,6 +17,12 @@ const stateSource = read('assets/js/core/state.js');
 const apiMessageSource = stateSource.slice(stateSource.indexOf('function apiMessage('), stateSource.indexOf('\nfunction setProgress('));
 const lf = value => String(value).replace(/\r\n?/g, '\n');
 const response = (value, ok = true) => ({ ok, status: ok ? 200 : 409, json: async () => value });
+function copyPersistenceCalls(calls) {
+  const encoded = calls.filter(call => call.route === '/api/document/encode-copy');
+  assert.equal(encoded.length, 1, 'the copy makes one pure frozen-text encoding request');
+  assert.deepEqual(Object.keys(encoded[0].body).sort(), ['content', 'encoding', 'format', 'line_ending', 'revision']);
+  return calls.filter(call => call.route !== '/api/document/encode-copy');
+}
 const pending = operation_id => ({ ok: false, saved: false, error_code: 'provider_save_recovery_pending',
   provider_save: { operation_id, phase: 'publication_unknown', retained: true, can_retry_write: false } });
 const preparedStatus = (operation_id, document_id) => ({ ...pending(operation_id), document_id,
@@ -76,7 +82,7 @@ function environment({ ios = true, mobile = true, native = true, nativeSave, sav
       mtime: 200, review_edit_steps: [], review: savedHead };
   };
   const context = {
-    console, TextEncoder, Uint32Array, Blob, Map, Set, WeakMap, Promise, crypto: webcrypto,
+    console, TextEncoder, Uint8Array, Uint32Array, Blob, atob, Map, Set, WeakMap, Promise, crypto: webcrypto,
     state, cmView: null, hasPy: false, py: null, Date,
     setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, requestAnimationFrame() {},
     URL: { createObjectURL: () => 'blob:local-copy', revokeObjectURL() {} },
@@ -105,7 +111,22 @@ function environment({ ios = true, mobile = true, native = true, nativeSave, sav
       return nativeSave ? nativeSave(blob, name) : { saved: true, exportedCopy: true };
     },
     async apiFetch(route, options) {
-      const body = options?.body ? JSON.parse(options.body) : undefined; calls.push({ route, body });
+      const body = route === '/api/document/encode-copy' ? {
+        content: Buffer.from(options.body).toString('utf8'), encoding: options.headers['X-ReadMD-Copy-Encoding'],
+        revision: options.headers['X-ReadMD-Copy-Revision'], line_ending: options.headers['X-ReadMD-Copy-Line-Ending'], format: options.headers['X-ReadMD-Copy-Format']
+      } : options?.body ? JSON.parse(options.body) : undefined; calls.push({ route, body });
+      if (route === '/api/document/encode-copy') {
+        assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+        assert.deepEqual(Buffer.from(options.body), Buffer.from(body.content));
+        // Encoding itself is covered by Rust; this fixture speaks the frozen
+        // byte protocol without authorizing or resolving an original save.
+        assert.equal(body.encoding, 'utf-8');
+        const bytes = Buffer.from(body.content), sha256 = createHash('sha256').update(bytes).digest('hex');
+        assert.equal(body.revision, sha256);
+        return response({ ok: true, format: body.format, revision: body.revision, encoding: body.encoding,
+          line_ending: body.line_ending, mime: (body.format === 'text' ? 'text/plain' : 'text/markdown') + ';charset=utf-8',
+          transfer_encoding: 'base64', bytes_base64: bytes.toString('base64'), size: bytes.length, sha256 });
+      }
       if (route === '/api/documents/history') {
         if (!body) return response({ ok: true, entries: [...history.values()].map(row => row.entry) });
         if (body.op === 'record') {
@@ -491,7 +512,7 @@ test('native copy survives real review authorization rejection by retaining the 
   const before = f.calls.length, original = tab.original, revision = tab.revision;
   assert.equal(await f.context.saveAs(), true, 'the production Save As entry point reaches the native picker despite the rejected review edit');
   assert.equal(f.copied(), 1); assert.equal(await f.copies[0].blob.text(), latest);
-  const exportCalls = f.calls.slice(before);
+  const exportCalls = copyPersistenceCalls(f.calls.slice(before));
   assert(exportCalls.length === 2 && exportCalls.every(call => call.route === '/api/documents/history' && call.body.op === 'record'));
   const checkpoint = [...f.history.values()].find(row => row.entry.kind === 'checkpoint' && row.entry.reason === 'native_export_copy');
   const draft = [...f.history.values()].find(row => row.entry.kind === 'draft');
@@ -515,7 +536,7 @@ for (const outcome of ['cancel', 'failure', 'invalid']) test(`private recovery r
   assert.equal(f.copied(), 1); assert.equal(tab.isDirty, true); assert.equal(tab._recoveryContent, latest);
   assert([...f.history.values()].some(row => row.entry.kind === 'checkpoint' && row.content === latest));
   assert([...f.history.values()].some(row => row.entry.kind === 'draft' && row.content === latest));
-  assert(f.calls.slice(before).every(call => call.route === '/api/documents/history' && call.body.op === 'record'));
+  assert(copyPersistenceCalls(f.calls.slice(before)).every(call => call.route === '/api/documents/history' && call.body.op === 'record'));
   assert.equal(tab.original, '# source\r\nold\r\n'); assert.equal(f.context.ReadMDReview.busy(tab), true);
 });
 

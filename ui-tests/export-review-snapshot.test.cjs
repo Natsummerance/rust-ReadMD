@@ -11,6 +11,10 @@ const clone = value => JSON.parse(JSON.stringify(value));
 function barrier() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const mobilePdfBytes = Buffer.from('%PDF-1.7\n%\xff\x80\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n', 'latin1');
 const mobileHtmlBytes = Buffer.from('<!doctype html><html><body>中文</body></html>', 'utf8');
+// A standard-library ZIP fixture (stored OCF mimetype, deflated XML/XHTML).
+// An optional QA path exercises production JS with the real kernel writer
+// artifact; Rust and zipfile verify the full ZIP/OPF/chapters/images.
+const mobileEpubBytes = process.env.READMD_EPUB_ARTIFACT_QA_FILE ? fs.readFileSync(process.env.READMD_EPUB_ARTIFACT_QA_FILE) : Buffer.from('UEsDBBQAAAAAAAAAIQBvYassFAAAABQAAAAIAAAAbWltZXR5cGVhcHBsaWNhdGlvbi9lcHViK3ppcFBLAwQUAAAACAAAACEAF5UMaYYAAAC6AAAAFgAAAE1FVEEtSU5GL2NvbnRhaW5lci54bWxNzbEOwjAMBNBfibKikj1qMiAxg8QXmNSFiMS2GleCvycwFLYb7t2NiUkhEy7mWQu1YNeFPEPLzRNUbF6TZ0GaOK0VSf235jdm47gw65wLtl8081rKIKD3YE/Hw/niPqDzPctsTcUpw6AvwWBBpOQEmpkc41VaZ+kBN9z1J+vi6P723fYb31BLAwQUAAAACAAAACEAgmGpYI0AAADHAAAAEQAAAE9FQlBTL2NvbnRlbnQub3BmRc5BCsMgEAXQq8hsSzW0i0JR72LjmAyNOkRpkttXktDuBv7n/dHs+rcbUKxxSsXAWCs/lVqWRZLnIPM8qFvXPVTmAOKDc6GcDNxlB1ZHlyhgqVZTxSjIG3hlv4EYZwzHLdexxglERE/uWjdGA455ot7VJqk9vrRxUFarP1iYEh5usxr9E/fiGavze/sFUEsDBBQAAAAIAAAAIQBWk/qiXgAAAHUAAAAQAAAAT0VCUFMvYm9keS54aHRtbLPJKMnNUajIzckrtlXKKCkpsNLXLy8v1ys31ssvStc3tLS01K8AqVGys8lITUyxsynJLMlJtXMryq9KzbPRh/Bs9CFySfkplUB1hlBpBdeAUCegnCFQAURKH2SUHQBQSwECFAMUAAAAAAAAACEAb2GrLBQAAAAUAAAACAAAAAAAAAAAAAAAgAEAAAAAbWltZXR5cGVQSwECFAMUAAAACAAAACEAF5UMaYYAAAC6AAAAFgAAAAAAAAAAAAAAgAE6AAAATUVUQS1JTkYvY29udGFpbmVyLnhtbFBLAQIUAxQAAAAIAAAAIQCCYalgjQAAAMcAAAARAAAAAAAAAAAAAACAAfQAAABPRUJQUy9jb250ZW50Lm9wZlBLAQIUAxQAAAAIAAAAIQBWk/qiXgAAAHUAAAAQAAAAAAAAAAAAAACAAbABAABPRUJQUy9ib2R5LnhodG1sUEsFBgAAAAAEAAQA9wAAADwCAAAAAA==', 'base64');
 
 // Protocol double: verifies the adapter's ordering/consent and editor scope.
 // Filesystem freezing, output verification and SQLite atomicity have Rust tests.
@@ -101,11 +105,11 @@ async function fixture(settings = {}) {
       const prepared = frozen.get(body.snapshot_id); assert.ok(prepared);
       if (settings.holdPdfArtifact) { settings.holdPdfArtifact.entered.resolve(); await settings.holdPdfArtifact.release.promise; }
       if (settings.artifactFailure) return response({ ok: false, error_code: settings.artifactFailure }, false);
-      const pdf = prepared.format === 'pdf', bytes = pdf ? mobilePdfBytes : mobileHtmlBytes;
-      return response({ ok: true, format: pdf ? 'pdf' : 'html', mime: pdf ? 'application/pdf' : 'text/html;charset=utf-8', encoding: 'base64',
+      const pdf = prepared.format === 'pdf', epub = prepared.format === 'epub', bytes = epub ? (settings.epubBytes || mobileEpubBytes) : pdf ? mobilePdfBytes : mobileHtmlBytes;
+      return response({ ok: true, format: epub ? 'epub' : pdf ? 'pdf' : 'html', mime: epub ? 'application/epub+zip' : pdf ? 'application/pdf' : 'text/html;charset=utf-8', encoding: 'base64',
         bytes_base64: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'),
         size: bytes.length, snapshot_id: body.snapshot_id, exported_copy: true, artifact_only: true,
-        ...(pdf ? { mode: 'artifact', pages: 1, ...settings.pdfArtifact } : settings.htmlArtifact) });
+        ...(epub ? { mode: 'artifact', ...settings.epubArtifact } : pdf ? { mode: 'artifact', pages: 1, ...settings.pdfArtifact } : settings.htmlArtifact) });
     }
     if (body.action === 'figures') {
       const prepared = frozen.get(body.snapshot_id); assert.equal(prepared.runtime_ready, true);
@@ -532,8 +536,130 @@ function retainedMobileDraft(app) {
 }
 function assertNoMobileReviewCommit(app) {
   assert.equal(app.calls.some(call => call.url === '/api/export' || call.url === 'native-legacy'
-    || ['commit', 'reconcile', 'resolve'].includes(call.body.action)), false, 'a PDF copy never publishes a desktop output or accepts review changes');
+    || ['commit', 'reconcile', 'resolve'].includes(call.body.action)), false, 'a mobile copy never publishes a desktop output or accepts review changes');
 }
+
+for (const language of ['zh-CN', 'en', 'fr']) test('mobile formats without a system-save adapter stop before snapshot/consent with ' + language + ' fallback', async () => {
+  const english = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n/en.json'), 'utf8'));
+  const dictionary = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/i18n', language + '.json'), 'utf8'));
+  for (const format of ['docx', 'tex', 'pptx', 'png', 'png-pages']) {
+    const app = await fixture({ mobile: true, format });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/core/i18n.js'), 'utf8'), app.context);
+    app.context.i18n = app.context.window.i18n;
+    app.context.i18n.dict = dictionary; app.context.i18n.fallbackDict = english;
+    app.context.collectExportOptions = () => assert.fail('unsupported mobile export must stop before option collection');
+    app.tab.isDirty = true; app.tab.recoveryKey = 'keep'; app.tab._recoveryContent = app.tab.content;
+    const draft = retainedMobileDraft(app), review = clone(app.snapshot), calls = app.calls.length; await app.run();
+    assert.equal(app.calls.length, calls, format + ' never freezes, renders, installs, asks a desktop chooser or commits');
+    assert.equal(app.choices.length, 0); assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
+    const message = dictionary['export.mobileFormatUnavailable'] || english['export.mobileFormatUnavailable'];
+    assert.equal(app.toasts.at(-1), message); assert.equal(app.nodes.get('export-result').textContent, message);
+    assert.equal(app.nodes.get('export-result').className, 'export-result err'); assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile EPUB exports a frozen OCF copy after durable recovery and keeps the source and review', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'epub' });
+  app.tab.isDirty = true; app.tab.recoveryKey = 'epub-draft'; app.tab._recoveryContent = app.tab.content;
+  const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+  const saved = app.calls.find(call => call.url === 'mobile-save');
+  assert.deepEqual(saved.body, { name: 'A.epub', type: 'application/epub+zip', size: mobileEpubBytes.length, bytes: mobileEpubBytes.toString('base64') });
+  assert.ok(app.calls.findIndex(call => call.url === 'recovery') < app.calls.indexOf(saved));
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'artifact', 'discard']);
+  assert.equal(app.calls.find(call => call.body.action === 'artifact').body.snapshot_id, 'snapshot-1');
+  assert.equal(app.calls.some(call => call.url === '/api/export/preview'), false);
+  assert.equal(app.nodes.get('export-result').className, 'export-result ok');
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+});
+
+test('mobile EPUB refuses pending changes and missing managed fonts without desktop fallback or accepting review', async () => {
+  for (const settings of [{ choice: 'export' }, { noPending: true, requiredCapabilities: ['fonts'] }]) {
+    const app = await fixture({ mobile: true, format: 'epub', ...settings });
+    app.tab.isDirty = true; const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+    assert.equal(app.calls.some(call => call.body.action === 'artifact' || call.url === 'mobile-save'), false);
+    if (settings.noPending) assert.match(app.nodes.get('export-result').textContent, /publication_fonts_unavailable/);
+    else assert.deepEqual(clone(app.choices[0].buttons.map(button => button.id)), ['review', 'cancel']);
+    assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile EPUB verifies frozen identity, MIME, mode, size and SHA before opening the system picker', async () => {
+  for (const epubArtifact of [
+    { snapshot_id: 'different' }, { snapshot_id: undefined }, { format: 'html' }, { mime: 'application/zip' },
+    { mode: 'shared-layout' }, { encoding: 'utf8' }, { exported_copy: false }, { artifact_only: false },
+    { size: mobileEpubBytes.length + 1 }, { size: String(mobileEpubBytes.length) }, { size: 32 * 1024 * 1024 + 1 },
+    { sha256: '0'.repeat(64) }, { sha256: undefined }, { bytes_base64: '====' },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'epub', epubArtifact });
+    app.tab.isDirty = true; const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false, JSON.stringify(epubArtifact));
+    assert.equal(app.nodes.get('export-result').className, 'export-result err');
+    assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+    assert.equal(app.calls.filter(call => call.body.action === 'discard').length, 1);
+  }
+});
+
+test('mobile EPUB rejects polluted OCF framing even when the returned size and SHA match those bytes', async () => {
+  const damaged = [];
+  for (const offset of [0, 8, 18, 22, 26, 28, 30, 38, mobileEpubBytes.length - 22, mobileEpubBytes.length - 4]) {
+    const bytes = Buffer.from(mobileEpubBytes); bytes[offset] ^= 1; damaged.push(bytes);
+  }
+  damaged.push(mobileEpubBytes.subarray(0, 50), mobileEpubBytes.subarray(0, mobileEpubBytes.length - 1));
+  for (const epubBytes of damaged) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'epub', epubBytes });
+    const review = clone(app.snapshot); await app.run();
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    assert.equal(app.nodes.get('export-result').className, 'export-result err');
+    assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+  }
+});
+
+test('mobile EPUB cancellation, readback refusal, missing bridge and recovery failure preserve the dirty source', async () => {
+  for (const settings of [
+    { nativeOutcome: { canceled: true } }, { nativeOutcome: { saved: true } }, { nativeFailure: true },
+    { nativeMissing: true }, { recoveryFailure: true }, { artifactFailure: 'cancelled' },
+    { artifactFailure: 'export_snapshot_resource_unavailable' }, { digestFailure: true },
+  ]) {
+    const app = await fixture({ mobile: true, noPending: true, format: 'epub', ...settings });
+    app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content;
+    const draft = retainedMobileDraft(app), review = clone(app.snapshot); await app.run();
+    assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+    assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess') || text.includes('secret')), false);
+    if (settings.nativeMissing || settings.recoveryFailure || settings.artifactFailure || settings.digestFailure)
+      assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+    if (settings.artifactFailure === 'cancelled') assert.equal(app.nodes.get('export-result').textContent, 'task.cancelled');
+  }
+});
+
+test('mobile EPUB discards a late artifact or canceled hash without opening the picker', async () => {
+  for (const change of ['reopen', 'format', 'cancel']) {
+    const gate = { entered: barrier(), release: barrier() };
+    const app = await fixture({ mobile: true, noPending: true, format: 'epub', [change === 'cancel' ? 'holdDigest' : 'holdPdfArtifact']: gate });
+    let canceled = false;
+    const exporting = app.context.runExportOnce('epub-race', { isCancelled: () => canceled });
+    await gate.entered.promise;
+    if (change === 'reopen') vm.runInContext('exportOpenEpoch++', app.context);
+    if (change === 'format') app.state.export.fmt = 'html';
+    if (change === 'cancel') canceled = true;
+    app.nodes.get('export-result').textContent = 'new panel'; gate.release.resolve(); await exporting;
+    assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assertNoMobileReviewCommit(app);
+    if (change !== 'cancel') assert.equal(app.nodes.get('export-result').textContent, 'new panel');
+  }
+});
+
+test('mobile EPUB native acknowledgement cannot adopt a different document or newer edits', async () => {
+  const gate = { entered: barrier(), release: barrier() };
+  const app = await fixture({ mobile: true, noPending: true, format: 'epub', holdMobileSave: gate });
+  const exporting = app.run(); assert.equal(app.run(), exporting); await gate.entered.promise;
+  app.type('EPUB source edited while picker is open'); app.tab.isDirty = true; await app.review.flush(app.tab);
+  const current = app.tab.content;
+  const other = { id: 'other', path: 'Other.md', content: 'Other draft', original: 'Other original', isDirty: true };
+  app.state.tabs.push(other); app.state.activeTabId = other.id; app.nodes.get('edit-area').value = other.content;
+  gate.release.resolve(); await exporting;
+  assert.equal(app.tab.content, current); assert.equal(app.tab.isDirty, true);
+  assert.equal(other.content, 'Other draft'); assert.equal(app.nodes.get('edit-area').value, other.content);
+  assert.equal(app.calls.filter(call => call.url === 'mobile-save').length, 1); assertNoMobileReviewCommit(app);
+});
 
 test('mobile HTML exports verified frozen bytes as a copy and keeps the dirty draft', async () => {
   const app = await fixture({ mobile: true, noPending: true, format: 'html' });

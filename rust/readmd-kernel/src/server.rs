@@ -701,6 +701,7 @@ pub const ROUTES: &[(&str, Handler)] = &[
     ("/api/list", h_list),
     ("/raw", h_raw),
     ("/api/save", h_save),
+    ("/api/document/encode-copy", crate::document_copy::handle), // KERNEL BRIDGE
     ("/api/upload", h_upload),
     ("/api/rename", h_rename), // KERNEL BRIDGE — non-parity, see its doc comment
     ("/api/rename/status", h_rename_status),
@@ -1523,7 +1524,7 @@ fn authorize(app: &Arc<App>, req: &Request, local_port: u16) -> ApiResult<()> {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
         // Match the router's accepted trailing-slash aliases before dispatch.
-        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor"|"/api/mobile-handoff") && !app_token_authorized(app, req) {
+        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/document/encode-copy"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor"|"/api/mobile-handoff") && !app_token_authorized(app, req) {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
     }

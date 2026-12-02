@@ -13,6 +13,9 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.stream.Stream;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /** Bounded transfer, close/readback confirmation and private-file cleanup; no device claim. */
 public final class ExportStoreCheck {
@@ -58,6 +61,7 @@ public final class ExportStoreCheck {
             }
             check(entries(directory) == 1, "successful and failed writes leave no private snapshot after close");
             check("application/pdf".equals(ExportStore.mimeType("中文报告.PDF")), "PDF uses its native document MIME type");
+            check("application/epub+zip".equals(ExportStore.mimeType("中文书籍.EPUB")), "EPUB uses its native document MIME type");
             check("text/html".equals(ExportStore.mimeType("中文报告.HTML")), "HTML uses its native document MIME type");
             check("text/html".equals(ExportStore.mimeType("report.htm")), "HTM uses its native document MIME type");
             check("text/markdown".equals(ExportStore.mimeType("notes.md")), "Markdown keeps its MIME type");
@@ -78,6 +82,9 @@ public final class ExportStoreCheck {
                 store.requireStandalone(source -> { throw new AssertionError("HTML is already a standalone artifact"); }, () -> true);
                 check(true, "HTML/HTM artifact bypasses Markdown gate");
             }
+            verifyEpub(directory, epubFixture());
+            if (args.length > 1) verifyEpub(directory, Files.readAllBytes(Paths.get(args[1])));
+            check(entries(directory) == 1, "EPUB success, corruption and cancellation clean private snapshots");
             for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
             }
@@ -130,4 +137,47 @@ public final class ExportStoreCheck {
     }
     private static String encode(byte[] bytes) { return Base64.getEncoder().encodeToString(bytes); }
     private static long entries(Path directory) throws IOException { try (Stream<Path> paths = Files.walk(directory)) { return paths.count(); } }
+    private static void verifyEpub(Path directory, byte[] epub) throws Exception {
+        check(epub.length > 58 && epub[0] == 'P' && epub[1] == 'K', "test exercises a real ZIP artifact");
+        try (ExportStore store = new ExportStore(directory, "冻结书籍.epub", epub.length)) {
+            int chunks = 0;
+            for (int at = 0; at < epub.length; at += ExportStore.CHUNK_BYTES)
+                store.append(chunks++, encode(Arrays.copyOfRange(epub, at, Math.min(epub.length, at + ExportStore.CHUNK_BYTES))));
+            store.seal(chunks);
+            store.requireStandalone(source -> { throw new AssertionError("EPUB must never enter the Markdown decoder"); }, () -> true);
+            ByteArrayOutputStream copied = new ByteArrayOutputStream(); store.copyTo(copied, () -> true);
+            check(Arrays.equals(epub, copied.toByteArray()), "EPUB binary survives chunking and provider write unchanged");
+            store.verify(new ByteArrayInputStream(copied.toByteArray()), () -> true);
+            byte[] corrupt = epub.clone(); corrupt[corrupt.length / 2] ^= 1;
+            rejects(() -> store.verify(new ByteArrayInputStream(corrupt), () -> true), "same-size EPUB corruption cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(epub, epub.length - 1)), () -> true), "truncated EPUB cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(epub), () -> false), "canceled EPUB readback cannot be acknowledged");
+            rejects(() -> store.copyTo(new ByteArrayOutputStream(), () -> false), "canceled EPUB never writes provider bytes");
+            // Mutating both a private staging file and the destination must not
+            // replace the digest bound when JS finished the transfer.
+            try (Stream<Path> paths = Files.list(directory)) {
+                Path temporary = paths.filter(path -> path.getFileName().toString().startsWith("save-")).findFirst().orElseThrow(AssertionError::new);
+                Files.write(temporary, corrupt);
+            }
+            ByteArrayOutputStream polluted = new ByteArrayOutputStream(); store.copyTo(polluted, () -> true);
+            rejects(() -> store.verify(new ByteArrayInputStream(polluted.toByteArray()), () -> true), "changed staging and target cannot replace sealed EPUB digest");
+        }
+    }
+    private static byte[] epubFixture() throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            byte[] mime = "application/epub+zip".getBytes(StandardCharsets.US_ASCII);
+            CRC32 crc = new CRC32(); crc.update(mime);
+            ZipEntry first = new ZipEntry("mimetype"); first.setMethod(ZipEntry.STORED); first.setSize(mime.length); first.setCrc(crc.getValue());
+            zip.putNextEntry(first); zip.write(mime); zip.closeEntry();
+            for (String[] entry : new String[][] {
+                {"META-INF/container.xml", "<container xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>"},
+                {"OEBPS/content.opf", "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><manifest><item id=\"body\" href=\"body.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"body\"/></spine></package>"},
+                {"OEBPS/body.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Frozen</title></head><body><h1>EPUB</h1></body></html>"}
+            }) {
+                zip.putNextEntry(new ZipEntry(entry[0])); zip.write(entry[1].getBytes(StandardCharsets.UTF_8)); zip.closeEntry();
+            }
+        }
+        return output.toByteArray();
+    }
 }

@@ -1,6 +1,8 @@
 use super::*;
 use base64::Engine;
 use lopdf::{dictionary,Object};
+#[path="export_snapshot_api_epub_tests.rs"]
+mod epub_tests;
 
 fn app(root:&Path)->Arc<App>{
     // Use real bundled offline runtimes, copied into this test's private root.
@@ -250,7 +252,7 @@ fn html_copy_handler_requires_the_running_app_token_before_parsing_or_reading(){
 
 #[test]
 fn html_copy_rejects_missing_images_and_remote_resources_before_producing_any_artifact(){
-    for (format,reference) in ["html","pdf"].into_iter().flat_map(|format|
+    for (format,reference) in ["html","pdf","epub"].into_iter().flat_map(|format|
         ["missing.png","https://example.invalid/private.png"].into_iter().map(move|reference|(format,reference))){
         let dir=tempfile::tempdir().unwrap();let runtime=app(dir.path());let source=dir.path().join("Article.md");
         fs::write(&source,format!("# Body\n\n![Required image]({reference})\n")).unwrap();let review=open(&runtime,&source);

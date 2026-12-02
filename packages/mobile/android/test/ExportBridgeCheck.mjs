@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createHash, webcrypto } from 'node:crypto';
 
 const script = fs.readFileSync(new URL('../web/export-bridge.js', import.meta.url), 'utf8');
 const preview = fs.readFileSync(new URL('../../../../assets/js/editor/preview.js', import.meta.url), 'utf8');
@@ -8,6 +9,20 @@ const providerSave = fs.readFileSync(new URL('../../../../assets/js/editor/provi
 let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
 function loadSaveModules(context) {
+  context.window.crypto ||= webcrypto;
+  context.TextEncoder ||= TextEncoder;context.Uint8Array ||= Uint8Array;context.atob ||= atob;
+  context.apiFetch ||= async (route, request) => {
+    assert.equal(route, '/api/document/encode-copy');
+    assert.equal(request.headers['Content-Type'], 'application/octet-stream');
+    const bytes = Buffer.from(request.body), body = { content: bytes.toString('utf8'), encoding: request.headers['X-ReadMD-Copy-Encoding'],
+      revision: request.headers['X-ReadMD-Copy-Revision'], line_ending: request.headers['X-ReadMD-Copy-Line-Ending'], format: request.headers['X-ReadMD-Copy-Format'] };
+    assert.deepEqual(bytes, Buffer.from(body.content));
+    assert.equal(body.encoding, 'utf-8');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');assert.equal(body.revision, sha256);
+    return { ok: true, json: async () => ({ ok: true, format: body.format, revision: body.revision, encoding: body.encoding,
+      line_ending: body.line_ending, mime: (body.format === 'text' ? 'text/plain' : 'text/markdown') + ';charset=utf-8',
+      transfer_encoding: 'base64', bytes_base64: bytes.toString('base64'), size: bytes.length, sha256 }) };
+  };
   // Match production loading: the platform adapter wraps the shared editor
   // actions after their full definitions, rather than testing an old fragment.
   vm.runInContext(preview, context, { filename: 'assets/js/editor/preview.js' });

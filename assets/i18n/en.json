@@ -2912,6 +2912,7 @@
   "export.previewFailed": "Could not generate preview",
   "export.pdfPreviewUnavailable": "PDF page preview is unavailable on this device.",
   "export.pdfSaveWithoutPreview": "You can still export a PDF copy using the system save dialog.",
+  "export.mobileFormatUnavailable": "Saving this format is not supported on this device yet. Export HTML, PDF or EPUB, or use the desktop app. Your draft is kept.",
   "export.previewGenerating": "Generating document preview…",
   "export.renderFailed": "The export could not be completed or verified. Check its settings and resources.",
   "export.resourceMissing": "An export resource is missing. Restore it and try again.",

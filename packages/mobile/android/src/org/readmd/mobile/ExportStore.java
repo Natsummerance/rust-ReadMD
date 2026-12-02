@@ -45,8 +45,8 @@ final class ExportStore implements AutoCloseable {
         if (name == null || name.isEmpty() || name.length() > 180 || name.startsWith(".")
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                 || name.codePoints().anyMatch(Character::isISOControl)
-                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf|html|htm)")) {
-            throw new IOException("另存文件名无效，只支持 Markdown、TXT、PDF 和 HTML 文件");
+                || !name.toLowerCase(Locale.ROOT).matches(".+\\.(md|markdown|mdown|mkd|mdx|txt|pdf|html|htm|epub)")) {
+            throw new IOException("另存文件名无效，只支持 Markdown、TXT、PDF、HTML 和 EPUB 文件");
         }
         return name;
     }
@@ -54,6 +54,7 @@ final class ExportStore implements AutoCloseable {
     static String mimeType(String name) throws IOException {
         String lower = checkedName(name).toLowerCase(Locale.ROOT);
         if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".epub")) return "application/epub+zip";
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         return lower.endsWith(".txt") ? "text/plain" : "text/markdown";
     }
@@ -82,11 +83,11 @@ final class ExportStore implements AutoCloseable {
 
     /** A bare Markdown/TXT artifact cannot transport relative image files.
      * Inspect only this sealed native snapshot, never a JS path or current editor.
-     * HTML/PDF are self-contained artifacts and do not use this Markdown gate. */
+     * HTML/PDF/EPUB are frozen artifacts and do not use this Markdown gate. */
     void requireStandalone(StandaloneCheck check, BooleanSupplier permitted) throws IOException {
         if (!sealed) throw new IOException("另存数据未完整传输");
         String type = mimeType(name);
-        if ("application/pdf".equals(type) || "text/html".equals(type)) return;
+        if ("application/pdf".equals(type) || "text/html".equals(type) || "application/epub+zip".equals(type)) return;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         MessageDigest actual = sha256();
         try (InputStream input = Files.newInputStream(partial)) {
