@@ -128,6 +128,7 @@ fn root_for(data: &Path, spec: Spec) -> PathBuf {
     crate::capability_store::root(data).join(spec.id)
 }
 fn managed_parent(data: &Path, selected: Spec, create: bool) -> ApiResult<PathBuf> {
+    if create { crate::capability_process::require_managed_mutation()?; }
     let mut path = data.canonicalize().map_err(|_| error())?;
     for part in ["capabilities", crate::capability_store::PROTOCOL, selected.id] {
         path.push(part);
@@ -197,6 +198,7 @@ pub(crate) fn runtime_revision_checked(data:&Path,assets:&Path,id:&str,check:&(d
     check()?;
     let _process=crate::capability_process::try_acquire(data,id,crate::capability_process::Mode::Shared)?
         .ok_or_else(||ApiError::new(409,busy_error(id)))?;
+    if transactions_pending(&root_for(data,selected))? { crate::capability_process::require_managed_mutation()?; }
     if transactions_blocking(&root_for(data, selected), assets, selected, &expected)? { return Err(ApiError::new(409,"capability_install_busy")); }
     let parent = managed_parent(data, selected, false)?;
     let directory = parent.join(selected.version);
@@ -545,6 +547,7 @@ pub(crate) fn lease_reserved<T>(data: &Path, assets: &Path, id: &str, check: &(d
         };
         let migration=legacy::needed(data,selected)?;
         if transactions_pending(&root_for(data,selected))? || migration {
+            crate::capability_process::require_managed_mutation()?;
             let blocking=transactions_blocking(&root_for(data,selected),assets,selected,&expected)? || migration;
             drop(process);
             if let Some(exclusive)=crate::capability_process::try_acquire(data,id,crate::capability_process::Mode::Exclusive)? {
@@ -836,6 +839,7 @@ fn transactions_blocking(parent:&Path, assets:&Path, selected:Spec, lock:&Value)
 // The caller must hold INSTALL and this capability's exclusive OS guard.
 fn recover_locked(data:&Path, assets:&Path, selected:Spec, lock:&Value, check:&dyn Fn()->ApiResult<()>) -> ApiResult<()> {
     if transactions_pending(&root_for(data,selected))? {
+        crate::capability_process::require_managed_mutation()?;
         let parent=managed_parent(data,selected,false)?;
         let trusted=history::Trusted::load(assets,selected,lock)?;
         transaction::recover_trusted(&parent,&trusted,check)?;
@@ -848,6 +852,7 @@ fn recover_locked(data:&Path, assets:&Path, selected:Spec, lock:&Value, check:&d
 // Existing private resources keep their fast shared-read path.
 fn prepare_legacy_access(data:&Path, assets:&Path, selected:Spec, lock:&Value, check:&dyn Fn()->ApiResult<()>) -> ApiResult<()> {
     if !legacy::needed(data,selected)? { return Ok(()); }
+    crate::capability_process::require_managed_mutation()?;
     let _guard=resource_guard_checked(check)?;
     let _process=crate::capability_process::try_acquire(data,selected.id,crate::capability_process::Mode::Exclusive)?
         .ok_or_else(||ApiError::new(409,busy_error(selected.id)))?;
@@ -1043,6 +1048,7 @@ pub fn endpoint(app: &Arc<App>, req: &Request) -> ApiResult<Response> {
     operate(app, &v, None, &InstallHooks::direct())
 }
 pub(crate) fn install_bytes(app: &Arc<App>, bytes: &[u8], id: &str) -> ApiResult<Response> {
+    crate::capability_process::require_managed_mutation()?;
     if bytes.len() > 128 * 1024 * 1024 {
         return Err(error());
     }
@@ -1066,6 +1072,7 @@ pub(crate) fn install_file(
     id: &str,
     hooks: &InstallHooks<'_>,
 ) -> ApiResult<Response> {
+    crate::capability_process::require_managed_mutation()?;
     hooks.check()?;
     let file = fs::File::open(path).map_err(|_| error())?;
     let metadata = file.metadata().map_err(|_| error())?;
@@ -1096,6 +1103,7 @@ fn operate(
     hooks: &InstallHooks<'_>,
 ) -> ApiResult<Response> {
     let action = v["action"].as_str().unwrap_or("status");
+    if action!="status" { crate::capability_process::require_managed_mutation()?; }
     #[cfg(target_os = "macos")]
     if action == "status" && v["id"] == "ocr" {
         let native = crate::ocr_portable::with_paths(&app.paths, || {
@@ -1159,7 +1167,7 @@ fn operate(
         recover_locked(&app.paths.data_dir,&app.paths.assets_dir,selected,&expected,&||hooks.check())?;
         if action=="status" {
             if let Err(error)=legacy::migrate(&app.paths.data_dir,selected,&expected,&||hooks.check()) {
-                if error.code=="cancelled" || error.status==409 { return Err(error); }
+                if error.code=="cancelled" || error.status==409 || crate::capability_process::require_managed_mutation().is_err() { return Err(error); }
                 // A damaged old runtime is not installed. Keep the normal
                 // missing-pack/install flow available; do not claim readiness
                 // or turn a recoverable legacy input into a broken panel.
@@ -1412,6 +1420,9 @@ fn operate(
         "unknown_files_preserved":committed.unknown || cleanup.unknown,"cleanup_pending":committed.cleanup_pending || cleanup.cleanup_pending,"installation_space":installation_space}))
 }
 
+#[cfg(test)]
+#[path="capability_packs/mobile_guard_tests.rs"]
+mod mobile_guard_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

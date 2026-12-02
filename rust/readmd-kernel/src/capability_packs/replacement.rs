@@ -54,6 +54,7 @@ fn staging_name(name: &str) -> bool {
 }
 impl Plan {
     fn prepare(staging: &Path, target: &Path, lock: &Value) -> ApiResult<Self> {
+        crate::capability_process::require_managed_mutation()?;
         real_directory(staging)?;
         let staging = staging.canonicalize().map_err(|_| error())?;
         let parent = staging.parent().ok_or_else(error)?.to_path_buf();
@@ -333,7 +334,9 @@ pub(super) fn recover_trusted(
     trusted: &history::Trusted<'_>,
     check: &dyn Fn() -> ApiResult<()>,
 ) -> ApiResult<()> {
-    for directory in journal_candidates(parent, PREFIX, JOURNAL)? {
+    let directories=journal_candidates(parent, PREFIX, JOURNAL)?;
+    if !directories.is_empty(){crate::capability_process::require_managed_mutation()?;}
+    for directory in directories {
         check()?;
         let lock = trusted
             .for_record(&directory, JOURNAL)
@@ -369,6 +372,7 @@ pub(super) fn recover_trusted(
 }
 
 pub(super) fn commit(staging: &Path, target: &Path, lock: &Value) -> ApiResult<Commit> {
+    crate::capability_process::require_managed_mutation()?;
     // The durable staging owner outlives this call. It checks all replacement
     // references before cleanup, including failures during journal preparation.
     let mut plan = Plan::prepare(staging, target, lock)?;

@@ -2,7 +2,16 @@
 //! protecting document renames against uncooperative external writers.
 use super::*;
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
+#[cfg(any(target_os="ios",target_os="android",all(test,unix)))]
+mod mobile;
+
+/// Native initialization alone may choose this common App-private root. It
+/// must be an existing canonical OS-selected directory shared by every profile
+/// and process using these packs, never a request, environment or data-dir value.
+/// Configuration pins its identity without creating anything or enabling writes.
+#[cfg(any(target_os="ios",target_os="android",all(test,unix)))]
+pub(super) fn configure_mobile_root(root:&Path)->ApiResult<()>{mobile::configure(root)}
 
 fn invalid_namespace() -> ApiError {
     ApiError::new(422, "capability_install_failed").noted("reason", "space_admission_namespace")
@@ -82,6 +91,10 @@ pub(super) struct Admission {
 }
 impl Admission {
     pub(super) fn acquire() -> ApiResult<Self> {
+        #[cfg(any(target_os="ios",target_os="android"))]
+        {mobile::acquire()}
+        #[cfg(not(any(target_os="ios",target_os="android")))]
+        {
         // NSHomeDirectory's explicit native-test namespace is shared by all
         // profiles. READMD_DATA_DIR must never select a separate budget gate.
         #[cfg(target_os = "macos")]
@@ -92,51 +105,54 @@ impl Admission {
         #[cfg(not(target_os = "macos"))]
         let home = crate::paths::home_dir();
         Self::at(&home)
+        }
     }
     fn at(home: &Path) -> ApiResult<Self> {
         if !home.is_absolute() {
             return Err(invalid_namespace());
         }
         let home = home.canonicalize().map_err(|_| invalid_namespace())?;
-        let mut directory = home;
-        let mut directories = Vec::new();
+        #[cfg(unix)]
+        let anchored=crate::server::AnchoredDirectory::open(&home).map_err(|_|invalid_namespace())?;
         #[cfg(target_os = "macos")]
-        let components = [
-            None,
-            Some("Library"),
-            Some("Application Support"),
-            Some("readmd"),
-            Some("shared-install-admission-v1"),
+        let components = &[
+            "Library", "Application Support", "readmd", "shared-install-admission-v1",
         ];
         #[cfg(target_os = "linux")]
-        let components = [
-            None,
-            Some(".local"),
-            Some("share"),
-            Some("readmd"),
-            Some("shared-install-admission-v1"),
+        let components = &[
+            ".local", "share", "readmd", "shared-install-admission-v1",
         ];
         #[cfg(windows)]
-        let components = [
-            None,
-            Some("AppData"),
-            Some("Local"),
-            Some("readmd"),
-            Some("shared-install-admission-v1"),
+        let components = &[
+            "AppData", "Local", "readmd", "shared-install-admission-v1",
         ];
-        for component in components {
+        #[cfg(any(target_os="ios",target_os="android"))]
+        let components=&["shared-install-admission-v1"];
+        Self::at_namespace(home,components,#[cfg(unix)] anchored)
+    }
+    fn at_namespace(home:PathBuf,components:&[&str],#[cfg(unix)] mut anchored:crate::server::AnchoredDirectory)->ApiResult<Self>{
+        let mut directory=home;let mut directories=Vec::new();
+        for component in std::iter::once(None).chain(components.iter().copied().map(Some)) {
+            #[cfg(unix)]
+            if !anchored.still_named(){return Err(invalid_namespace());}
             if let Some(component) = component {
                 directory.push(component);
+                #[cfg(unix)]{
+                    anchored=anchored.child(component,false).map_err(|_|invalid_namespace())?;
+                }
+                #[cfg(windows)]{
                 let mut builder = fs::DirBuilder::new();
-                #[cfg(unix)]
-                builder.mode(0o700);
                 match builder.create(&directory) {
                     Ok(()) => (),
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
                     Err(_) => return Err(invalid_namespace()),
                 }
+                }
             }
             real_directory(&directory).map_err(|_| invalid_namespace())?;
+            #[cfg(unix)]
+            let file=anchored.witness().map_err(|_|invalid_namespace())?;
+            #[cfg(windows)]
             let file = namespace_handle(&directory, true)?;
             #[cfg(unix)]
             {
@@ -157,11 +173,18 @@ impl Admission {
         if let Ok(metadata) = fs::symlink_metadata(&file_path) {
             validate_metadata(&metadata)?;
         }
-        let file = open(&file_path, Mode::Exclusive)
+        #[cfg(unix)]
+        let guard=match super::anchored::acquire(&anchored,"writers.lock",Mode::Exclusive,true).map_err(|_|invalid_namespace())?{
+            SlotProbe::Available(guard)=>guard,
+            SlotProbe::Busy=>return Err(ApiError::new(409,"capability_install_busy")),
+            SlotProbe::Missing=>return Err(invalid_namespace()),
+        };
+        #[cfg(windows)]
+        let guard=Guard::new(open(&file_path, Mode::Exclusive)
             .map_err(|_| invalid_namespace())?
-            .ok_or_else(|| ApiError::new(409, "capability_install_busy"))?;
+            .ok_or_else(|| ApiError::new(409, "capability_install_busy"))?);
         let admission = Self {
-            guard: Guard { _file: file },
+            guard,
             file_path,
             directories,
         };
@@ -169,6 +192,10 @@ impl Admission {
         Ok(admission)
     }
     pub(super) fn verify(&self) -> ApiResult<()> {
+        #[cfg(unix)]
+        if !self.guard._directory.as_ref().is_some_and(|directory|directory.still_named()){
+            return Err(invalid_namespace());
+        }
         for (path, file) in &self.directories {
             identity(file, path)?;
         }
@@ -220,6 +247,21 @@ fn validate_file(file: &fs::File) -> ApiResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unavailable_mutation_admission_never_certifies_an_existing_guard(){
+        let root=tempfile::tempdir().unwrap();
+        let admission=SharedInstallAdmission{guard:Admission::at(root.path()).unwrap()};
+        let verify_platform=||if cfg!(any(target_os="ios",target_os="android")){
+            assert_eq!(admission.verify().unwrap_err().payload()["reason"],"managed_mutation_unsupported");
+        }else{admission.verify().unwrap();};
+        verify_platform();
+        without_managed_mutations(||{
+            assert_eq!(admission.verify().unwrap_err().payload()["reason"],"managed_mutation_unsupported");
+            assert!(SharedInstallAdmission::acquire().is_err());
+        });
+        verify_platform();
+    }
+    #[cfg(any(windows,target_os="linux",target_os="macos"))]
     #[test]
     fn different_profiles_share_one_gate_without_blocking_resource_readers() {
         let root = tempfile::tempdir().unwrap();
@@ -281,6 +323,8 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.path().join("Library")).unwrap();
         #[cfg(target_os = "linux")]
         std::os::unix::fs::symlink(outside.path(), root.path().join(".local")).unwrap();
+        #[cfg(any(target_os="ios",target_os="android"))]
+        std::os::unix::fs::symlink(outside.path(),root.path().join("shared-install-admission-v1")).unwrap();
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -298,6 +342,7 @@ mod tests {
         #[cfg(windows)]
         fs::remove_dir(root.path().join("AppData")).unwrap();
     }
+    #[cfg(any(windows,target_os="linux",target_os="macos"))]
     #[test]
     fn shared_admission_survives_different_process_profiles_and_releases_after_termination() {
         use std::{

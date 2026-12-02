@@ -18,6 +18,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 mod chat_stream;
 mod upload;
+#[cfg(unix)]
+pub(crate) use upload::unix::Directory as AnchoredDirectory;
 pub(crate) mod provider_write_plan;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

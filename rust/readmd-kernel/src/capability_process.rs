@@ -8,8 +8,17 @@ use std::{fs,path::{Path,PathBuf},sync::atomic::{AtomicUsize,Ordering}};
 
 #[derive(Clone,Copy)]
 pub(crate) enum Mode { Shared, Exclusive }
-pub(crate) struct Guard { _file:fs::File }
-#[cfg(any(target_os="linux",target_os="macos"))]
+pub(crate) struct Guard {
+    _file:fs::File,
+    #[cfg(unix)]
+    _directory:Option<crate::server::AnchoredDirectory>,
+}
+impl Guard {
+    fn new(file:fs::File)->Self{Self{_file:file,#[cfg(unix)] _directory:None}}
+}
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+mod anchored;
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
 impl Drop for Guard {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
@@ -26,9 +35,33 @@ impl Drop for Guard {
         // File::drop still closes on every path, including an unlock failure.
     }
 }
+/// Reading an already-verified universal pack only needs the resource lease.
+/// Mutating packs additionally requires the shared installation namespace and
+/// an anchored native space check. Mobile has neither certified primitive yet.
+pub(crate) fn require_managed_mutation()->ApiResult<()> {
+    #[cfg(test)]
+    if DENY_MANAGED_MUTATION.with(|deny|deny.get()) { return Err(mutation_unsupported()); }
+    if !cfg!(any(windows,target_os="linux",target_os="macos")) {
+        return Err(mutation_unsupported());
+    }
+    Ok(())
+}
+fn mutation_unsupported()->ApiError {
+    ApiError::new(422,"capability_install_failed").noted("reason","managed_mutation_unsupported")
+}
+#[cfg(test)]
+thread_local! { static DENY_MANAGED_MUTATION:std::cell::Cell<bool>=const { std::cell::Cell::new(false) }; }
+#[cfg(test)]
+pub(crate) fn without_managed_mutations<T>(run:impl FnOnce()->T)->T {
+    struct Restore(bool);
+    impl Drop for Restore {fn drop(&mut self){DENY_MANAGED_MUTATION.with(|deny|deny.set(self.0));}}
+    let _restore=Restore(DENY_MANAGED_MUTATION.with(|deny|deny.replace(true)));
+    run()
+}
 /// One profile's installation writers share the same quota observation. This
 /// gate is held through staging and commit, never by ordinary resource readers.
 pub(crate) fn install_admission(data:&Path)->ApiResult<Guard> {
+    require_managed_mutation()?;
     try_key(data,"installation",Key::InstallAdmission,Mode::Exclusive)?
         .ok_or_else(||ApiError::new(409,"capability_install_busy"))
 }
@@ -43,12 +76,14 @@ pub(crate) struct SharedInstallAdmission {
 }
 impl SharedInstallAdmission {
     pub(crate) fn acquire()->ApiResult<Self> {
+        require_managed_mutation()?;
         Ok(Self {
             #[cfg(any(windows,target_os="linux",target_os="macos"))]
             guard: shared_admission::Admission::acquire()?,
         })
     }
     pub(crate) fn verify(&self)->ApiResult<()> {
+        require_managed_mutation()?;
         #[cfg(any(windows,target_os="linux",target_os="macos"))]
         self.guard.verify()?;
         Ok(())
@@ -66,14 +101,25 @@ const TRANSFER_BYTES_SLOTS:usize=32;
 const TRANSFER_QUANTUM:u64=crate::capability_archive::MAX_DOWNLOAD/TRANSFER_BYTES_SLOTS as u64;
 pub(crate) struct TransferReservation { _count:Guard,_bytes:Vec<Guard> }
 pub(crate) fn reserve_transfer(data:&Path,total:u64)->ApiResult<TransferReservation> {
+    require_managed_mutation()?;
     if total==0||total>crate::capability_archive::MAX_DOWNLOAD { return Err(invalid()); }
     let busy=||ApiError::new(409,"capability_install_busy");
+    // Share ancestor handles across the fixed byte/count slots. A maximum
+    // transfer must not multiply its directory descriptors by all 32 slots.
+    #[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+    let (_,directory)=anchored::location(data,"transfers",Key::TransferGate,true)?.ok_or_else(invalid)?;
+    let acquire=|key|{
+        #[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+        {anchored::try_at(&directory,&lock_name("transfers",key)?,Mode::Exclusive)}
+        #[cfg(not(any(target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
+        {try_key(data,"transfers",key,Mode::Exclusive)}
+    };
     // Serialize only allocation, never network, hashing or installation. This
     // avoids two partially acquired byte allocations starving each other.
-    let _gate=try_key(data,"transfers",Key::TransferGate,Mode::Exclusive)?.ok_or_else(busy)?;
+    let _gate=acquire(Key::TransferGate)?.ok_or_else(busy)?;
     let mut count=None;
     for index in 0..TRANSFER_SLOTS {
-        if let Some(guard)=try_key(data,"transfers",Key::TransferCount(index),Mode::Exclusive)? {
+        if let Some(guard)=acquire(Key::TransferCount(index))? {
             count=Some(guard);break;
         }
     }
@@ -81,7 +127,7 @@ pub(crate) fn reserve_transfer(data:&Path,total:u64)->ApiResult<TransferReservat
     let required=total.div_ceil(TRANSFER_QUANTUM) as usize;
     let mut bytes=Vec::with_capacity(required);
     for index in 0..TRANSFER_BYTES_SLOTS {
-        if let Some(guard)=try_key(data,"transfers",Key::TransferBytes(index),Mode::Exclusive)? {
+        if let Some(guard)=acquire(Key::TransferBytes(index))? {
             bytes.push(guard);
             if bytes.len()==required { return Ok(TransferReservation{_count:count,_bytes:bytes}); }
         }
@@ -127,10 +173,10 @@ fn real_directory(path:&Path)->ApiResult<()> {
     }
     Ok(())
 }
-fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)> {
+fn lock_name(id:&str,key:Key)->ApiResult<String>{
     // Callers additionally resolve a fixed capability Spec. Keep this module
     // incapable of naming arbitrary paths even when invoked incorrectly.
-    let name=match key {
+    Ok(match key {
         Key::Resource if matches!(id, "pdfium" | "typst" | "ocr" | "fonts" | "latex" | "node"
             | crate::whisper_cpp::WHISPER_ID | crate::whisper_cpp::DECODER_ID) => format!("{id}.lock"),
         Key::Worker(index) if index < WORKER_SLOTS
@@ -141,7 +187,11 @@ fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)> {
         Key::TransferBytes(index) if id=="transfers"&&index<TRANSFER_BYTES_SLOTS=>format!("transfer-v1.bytes-{index}.lock"),
         Key::InstallAdmission if id=="installation"=>"install-admission-v1.lock".into(),
         _=>return Err(invalid()),
-    };
+    })
+}
+#[cfg(not(any(target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
+fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)> {
+    let name=lock_name(id,key)?;
     let base=data.canonicalize().map_err(|_|invalid())?;
     real_directory(&base)?;
     let mut parent=base.clone();
@@ -157,9 +207,18 @@ fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)> {
     if !parent.canonicalize().map_err(|_|invalid())?.starts_with(&base) { return Err(invalid()); }
     Ok((parent.join(name),parent))
 }
+#[cfg(all(test,any(target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
+fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)>{
+    let(name,directory)=anchored::location(data,id,key,true)?.ok_or_else(invalid)?;
+    Ok((directory.path().join(name),directory.path().to_path_buf()))
+}
 fn check_file(file:&fs::File)->ApiResult<()> {
     let metadata=file.metadata().map_err(|_|invalid())?;
     if !metadata.is_file()||metadata.len()!=0 { return Err(invalid()); }
+    #[cfg(unix)]{
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink()!=1{return Err(invalid());}
+    }
     #[cfg(windows)] {
         use std::os::windows::fs::MetadataExt;
         if metadata.file_attributes()&0x400!=0 { return Err(invalid()); }
@@ -167,10 +226,11 @@ fn check_file(file:&fs::File)->ApiResult<()> {
     Ok(())
 }
 
-enum SlotProbe { Missing, Busy, Available(fs::File) }
+enum SlotProbe { Missing, Busy, Available(Guard) }
 /// Advisory fast rejection only. Never creates a profile, lock or worker slot
 /// and never replaces the authoritative reservation under the resource guard.
 /// A free observation may race; reserve_worker still enforces the actual limit.
+#[cfg(not(any(target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
 pub(crate) fn check_worker_capacity(data:&Path,id:&str)->ApiResult<()> {
     let busy=worker_busy(id)?;
     match fs::symlink_metadata(data) {
@@ -197,8 +257,7 @@ pub(crate) fn check_worker_capacity(data:&Path,id:&str)->ApiResult<()> {
         match probe_existing_slot(&path)? {
             SlotProbe::Missing=>return Ok(()),
             SlotProbe::Busy=>(),
-            SlotProbe::Available(file)=>{
-                let guard=Guard{_file:file};
+            SlotProbe::Available(guard)=>{
                 check_file(&guard._file)?;
                 real_directory(&parent)?;
                 real_directory(parent.parent().ok_or_else(invalid)?)?;
@@ -209,6 +268,8 @@ pub(crate) fn check_worker_capacity(data:&Path,id:&str)->ApiResult<()> {
     }
     Err(ApiError::new(409,busy))
 }
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+pub(crate) fn check_worker_capacity(data:&Path,id:&str)->ApiResult<()>{anchored::check_worker_capacity(data,id)}
 
 #[cfg(windows)]
 fn probe_existing_slot(path:&Path)->ApiResult<SlotProbe> {
@@ -216,33 +277,17 @@ fn probe_existing_slot(path:&Path)->ApiResult<SlotProbe> {
     use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
     match fs::OpenOptions::new().read(true).write(true).share_mode(0)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0).open(path) {
-        Ok(file)=>Ok(SlotProbe::Available(file)),
+        Ok(file)=>Ok(SlotProbe::Available(Guard::new(file))),
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(SlotProbe::Missing),
         Err(e) if e.raw_os_error()==Some(32)=>Ok(SlotProbe::Busy),
         Err(_)=>Err(invalid()),
     }
 }
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
 fn probe_existing_slot(path:&Path)->ApiResult<SlotProbe> {
-    use std::os::{fd::AsRawFd,unix::fs::OpenOptionsExt};
-    extern "C" { fn flock(fd:std::os::raw::c_int,operation:std::os::raw::c_int)->std::os::raw::c_int; }
-    #[cfg(target_os="linux")] const NOFOLLOW:i32=0x20000;
-    #[cfg(target_os="macos")] const NOFOLLOW:i32=0x100;
-    let file=match fs::OpenOptions::new().read(true).write(true).custom_flags(NOFOLLOW).open(path) {
-        Ok(file)=>file,
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(SlotProbe::Missing),
-        Err(_)=>return Err(invalid()),
-    };
-    check_file(&file)?;
-    loop {
-        if unsafe { flock(file.as_raw_fd(),2|4) }==0 { return Ok(SlotProbe::Available(file)); }
-        let error=std::io::Error::last_os_error();
-        if error.kind()==std::io::ErrorKind::Interrupted { continue; }
-        if error.kind()==std::io::ErrorKind::WouldBlock { return Ok(SlotProbe::Busy); }
-        return Err(invalid());
-    }
+    anchored::probe_path(path)
 }
-#[cfg(not(any(windows,target_os="linux",target_os="macos")))]
+#[cfg(not(any(windows,target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
 fn probe_existing_slot(_:&Path)->ApiResult<SlotProbe> { Err(invalid()) }
 
 /// None means actual contention, not a corrupt path or failed permissions.
@@ -262,11 +307,12 @@ pub(crate) fn try_worker_slot(data:&Path,id:&str)->ApiResult<Option<Guard>> {
     Ok(None)
 }
 
+#[cfg(not(any(target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
 fn try_key(data:&Path,id:&str,key:Key,mode:Mode)->ApiResult<Option<Guard>> {
     let (path,parent)=location(data,id,key)?;
     let Some(file)=open(&path,mode)? else { return Ok(None); };
     // Own the lock before fallible validation, so rejection releases it too.
-    let guard=Guard{_file:file};
+    let guard=Guard::new(file);
     check_file(&guard._file)?;
     real_directory(&parent)?;
     real_directory(parent.parent().ok_or_else(invalid)?)?;
@@ -274,6 +320,8 @@ fn try_key(data:&Path,id:&str,key:Key,mode:Mode)->ApiResult<Option<Guard>> {
     if parent.canonicalize().map_err(|_|invalid())?!=parent { return Err(invalid()); }
     Ok(Some(guard))
 }
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+fn try_key(data:&Path,id:&str,key:Key,mode:Mode)->ApiResult<Option<Guard>>{anchored::try_key(data,id,key,mode)}
 
 #[cfg(windows)]
 fn open(path:&Path,mode:Mode)->ApiResult<Option<fs::File>> {
@@ -309,30 +357,48 @@ fn open(path:&Path,mode:Mode)->ApiResult<Option<fs::File>> {
     }
 }
 
-#[cfg(any(target_os="linux",target_os="macos"))]
-fn open(path:&Path,mode:Mode)->ApiResult<Option<fs::File>> {
-    use std::os::{fd::AsRawFd,unix::fs::OpenOptionsExt};
-    extern "C" { fn flock(fd:std::os::raw::c_int,operation:std::os::raw::c_int)->std::os::raw::c_int; }
-    #[cfg(target_os="linux")] const NOFOLLOW:i32=0x20000;
-    #[cfg(target_os="macos")] const NOFOLLOW:i32=0x100;
-    let file=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .custom_flags(NOFOLLOW).mode(0o600).open(path).map_err(|_|invalid())?;
-    let operation=match mode { Mode::Shared=>1,Mode::Exclusive=>2 }|4; // LOCK_NB
-    loop {
-        if unsafe{flock(file.as_raw_fd(),operation)}==0 { return Ok(Some(file)); }
-        let error=std::io::Error::last_os_error();
-        if error.kind()==std::io::ErrorKind::Interrupted { continue; }
-        if error.kind()==std::io::ErrorKind::WouldBlock { return Ok(None); }
-        return Err(invalid());
-    }
+#[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+fn open(path:&Path,mode:Mode)->ApiResult<Option<Guard>> {
+    anchored::open_path(path,mode)
 }
-#[cfg(not(any(windows,target_os="linux",target_os="macos")))]
+#[cfg(not(any(windows,target_os="linux",target_os="macos",target_os="ios",target_os="android")))]
 fn open(_:&Path,_:Mode)->ApiResult<Option<fs::File>> { Err(invalid()) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{process::{Child,Command,Stdio},time::{Duration,Instant}};
+    #[test]
+    #[cfg(any(target_os="linux",target_os="macos",target_os="ios",target_os="android"))]
+    fn native_resource_flock_stays_available_when_managed_mutations_are_unsupported(){
+        use std::os::fd::AsRawFd;
+        let root=tempfile::tempdir().unwrap();
+        without_managed_mutations(||{
+            assert_eq!(require_managed_mutation().unwrap_err().payload()["reason"],"managed_mutation_unsupported");
+            assert!(install_admission(root.path()).is_err());assert!(SharedInstallAdmission::acquire().is_err());
+            assert!(reserve_transfer(root.path(),1).is_err());assert_eq!(fs::read_dir(root.path()).unwrap().count(),0);
+            let first=try_acquire(root.path(),"fonts",Mode::Shared).unwrap().unwrap();
+            let second=try_acquire(root.path(),"fonts",Mode::Shared).unwrap().unwrap();
+            let flags=unsafe{libc::fcntl(first._file.as_raw_fd(),libc::F_GETFD)};assert_ne!(flags&libc::FD_CLOEXEC,0);
+            assert!(try_acquire(root.path(),"fonts",Mode::Exclusive).unwrap().is_none());
+            drop(first);assert!(try_acquire(root.path(),"fonts",Mode::Exclusive).unwrap().is_none());
+            drop(second);drop(try_acquire(root.path(),"fonts",Mode::Exclusive).unwrap().unwrap());
+            let(path,_)=location(root.path(),"fonts",Key::Resource).unwrap();
+            let SlotProbe::Available(probe)=probe_existing_slot(&path).unwrap() else{panic!("native flock unavailable")};
+            assert!(try_acquire(root.path(),"fonts",Mode::Shared).unwrap().is_none());drop(probe);
+            fs::remove_file(&path).unwrap();let outside=root.path().join("outside");fs::write(&outside,b"preserve outside").unwrap();
+            std::os::unix::fs::symlink(&outside,&path).unwrap();
+            assert!(try_acquire(root.path(),"fonts",Mode::Shared).is_err());assert!(probe_existing_slot(&path).is_err());
+            assert_eq!(fs::read(outside).unwrap(),b"preserve outside");
+        });
+    }
+    #[test]
+    #[cfg(any(target_os="ios",target_os="android"))]
+    fn mobile_cfg_cannot_report_a_successful_empty_install_admission(){
+        assert_eq!(require_managed_mutation().unwrap_err().payload()["reason"],"managed_mutation_unsupported");
+        assert!(SharedInstallAdmission::acquire().is_err());
+        assert!(SharedInstallAdmission{}.verify().is_err());
+    }
     #[test]
     fn legacy_locks_and_budget_records_cannot_block_or_mutate_the_new_protocol() {
         let root=tempfile::tempdir().unwrap();
@@ -440,6 +506,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os="linux",target_os="macos"))]
     fn unix_guard_drop_releases_inherited_transfer_locks_before_child_exec() {
+        use std::os::fd::AsRawFd;
         if isolated_fork_test("capability_process::tests::unix_guard_drop_releases_inherited_transfer_locks_before_child_exec") { return; }
         let root=tempfile::tempdir().unwrap();
         let reservation=reserve_transfer(root.path(),crate::capability_archive::MAX_DOWNLOAD).unwrap();
@@ -448,7 +515,9 @@ mod tests {
         for bytes in &reservation._bytes { assert_cloexec(&bytes._file); }
         // A raw File is the negative control for the old close-only lifetime.
         let (control_path,_)=location(root.path(),"fonts",Key::Resource).unwrap();
-        let control=open(&control_path,Mode::Exclusive).unwrap().unwrap();assert_cloexec(&control);
+        let control=crate::server::AnchoredDirectory::open(control_path.parent().unwrap()).unwrap()
+            .open_rw_file("fonts.lock",true).unwrap();
+        assert_eq!(unsafe{libc::flock(control.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)},0);assert_cloexec(&control);
         let child=ForkedDescriptorHolder::spawn();
         drop(control);
         assert!(try_acquire(root.path(),"fonts",Mode::Exclusive).unwrap().is_none(),

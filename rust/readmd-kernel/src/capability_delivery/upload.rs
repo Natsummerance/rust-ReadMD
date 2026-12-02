@@ -144,6 +144,9 @@ fn remove_plain(path: &Path) {
 }
 impl Drop for State {
     fn drop(&mut self) {
+        // A mobile kernel cannot certify ownership/space admission for an old
+        // transfer. Close handles normally, preserving its payload and marker.
+        if crate::capability_process::require_managed_mutation().is_err(){return;}
         drop(self.file.take());
         if !plain(&self.directory, true)
             || self.directory.canonicalize().ok().as_ref() != Some(&self.directory)
@@ -300,6 +303,7 @@ fn authorized<'a>(
     Ok(job)
 }
 pub(super) fn cleanup(data: &Path) {
+    if crate::capability_process::require_managed_mutation().is_err(){return;}
     let Ok(directory) = root(data, false) else {
         return;
     };
@@ -398,6 +402,7 @@ fn reaper() {
     });
 }
 pub(super) fn endpoint(app: &Arc<App>, v: &Value) -> ApiResult<Response> {
+    crate::capability_process::require_managed_mutation()?;
     if v["action"] == "upload_finish" {
         return complete(app, v);
     }
@@ -495,6 +500,7 @@ pub(super) fn chunk(app: &Arc<App>, req: &crate::server::Request) -> ApiResult<R
     if req.method != "POST" {
         return Err(ApiError::new(405, "method_not_allowed"));
     }
+    crate::capability_process::require_managed_mutation()?;
     if req.body.len() > CHUNK_BYTES {
         return Err(failure("capability_pack_invalid"));
     }

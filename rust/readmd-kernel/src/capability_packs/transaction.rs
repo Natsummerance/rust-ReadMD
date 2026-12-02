@@ -4,6 +4,9 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
+#[cfg(unix)]
+mod unix_move;
+
 const JOURNAL: &str = "removal-v1.json";
 const OWNER: &str = "ReadMD capability removal v1";
 const PREFIX: &str = "remove-txn-";
@@ -77,11 +80,12 @@ pub(super) fn regular(path: &Path) -> ApiResult<()> {
     Ok(())
 }
 pub(super) fn move_checked(source: &Path, destination: &Path) -> ApiResult<()> {
-    if exists(destination)? {
-        return Err(error());
-    }
+    crate::capability_process::require_managed_mutation()?;
     #[cfg(windows)]
     {
+        if exists(destination)? {
+            return Err(error());
+        }
         use std::os::windows::ffi::OsStrExt;
         use windows::{
             core::PCWSTR,
@@ -106,15 +110,19 @@ pub(super) fn move_checked(source: &Path, destination: &Path) -> ApiResult<()> {
         }
         .map_err(|_| error())
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        // Preserves existing Unix behavior. Atomic no-clobber directory moves
-        // and native adversarial races remain platform acceptance gaps.
-        fs::rename(source, destination).map_err(|_| error())
+        unix_move::move_checked(source, destination)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (source, destination);
+        Err(ApiError::new(422, "capability_install_failed").noted("reason", "atomic_move_unsupported"))
     }
 }
 // A missing ancestor is different from a redirected or non-directory one.
 pub(super) fn file_at(root: &Path, name: &str, create: bool) -> ApiResult<Option<PathBuf>> {
+    if create { crate::capability_process::require_managed_mutation()?; }
     if !crate::capability_archive::safe_name(name) {
         return Err(error());
     }
@@ -233,6 +241,7 @@ impl Plan {
         Self::prepare_checked(source, lock, &|| Ok(()))
     }
     fn prepare_checked(source: &Path, lock: &Value, check: &dyn Fn() -> ApiResult<()>) -> ApiResult<Self> {
+        crate::capability_process::require_managed_mutation()?;
         check()?;
         real_directory(source)?;
         let source = source.canonicalize().map_err(|_| error())?;
@@ -510,6 +519,7 @@ pub(super) fn remove_checked(
     source: &Path, lock: &Value, check: &dyn Fn() -> ApiResult<()>,
     progress: &dyn Fn(crate::capability_archive::Progress), committing: &dyn Fn() -> ApiResult<()>,
 ) -> ApiResult<Removal> {
+    crate::capability_process::require_managed_mutation()?;
     let mut plan = Plan::prepare_checked(source, lock, check)?;
     progress(removal_progress(0, plan.record.files.len()));
     let source = plan.parent.join(&plan.record.source);
@@ -569,7 +579,9 @@ pub(super) fn recover_trusted(
     trusted: &history::Trusted<'_>,
     check: &dyn Fn() -> ApiResult<()>,
 ) -> ApiResult<()> {
-    for directory in candidates(parent)? {
+    let directories=candidates(parent)?;
+    if !directories.is_empty(){crate::capability_process::require_managed_mutation()?;}
+    for directory in directories {
         check()?;
         let lock = trusted
             .for_record(&directory, JOURNAL)

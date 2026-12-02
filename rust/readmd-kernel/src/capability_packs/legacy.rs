@@ -25,6 +25,7 @@ pub(super) fn needed(data: &Path, selected: Spec) -> ApiResult<bool> {
         && exists(&source(data, selected))?)
 }
 fn receipt(parent: &Path, lock: &Value, decision: &str) -> ApiResult<()> {
+    crate::capability_process::require_managed_mutation()?;
     real_directory(parent)?;
     let path = parent.join(RECEIPT);
     if exists(&path)? {
@@ -53,6 +54,7 @@ fn receipt(parent: &Path, lock: &Value, decision: &str) -> ApiResult<()> {
     Ok(())
 }
 pub(super) fn disable(data: &Path, selected: Spec, lock: &Value) -> ApiResult<()> {
+    crate::capability_process::require_managed_mutation()?;
     if crate::whisper_cpp::is_media_pack(selected.id) {
         return Ok(());
     }
@@ -81,6 +83,7 @@ fn migrate_with(
     if !needed(data, selected)? {
         return Ok(());
     }
+    crate::capability_process::require_managed_mutation()?;
     // Automatic first-use/status migration expands the same payload as an
     // explicit install and must share its profile-wide space admission.
     check()?;

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(unix)]
-mod unix;
+pub(super) mod unix;
 #[cfg(unix)]
 use unix::Directory;
 #[cfg(windows)]

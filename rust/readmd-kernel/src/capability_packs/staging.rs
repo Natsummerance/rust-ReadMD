@@ -53,6 +53,7 @@ fn planned_files(lock: &Value) -> ApiResult<Vec<String>> {
 }
 impl Plan {
     fn prepare(parent: &Path, lock: &Value) -> ApiResult<Self> {
+        crate::capability_process::require_managed_mutation()?;
         let files = planned_files(lock)?;
         real_directory(parent)?;
         let parent = parent.canonicalize().map_err(|_| error())?;
@@ -159,6 +160,7 @@ impl Plan {
         trusted: &history::Trusted<'_>,
         check: &dyn Fn() -> ApiResult<()>,
     ) -> ApiResult<Removal> {
+        crate::capability_process::require_managed_mutation()?;
         check()?;
         // A lost/changed record is never permission to delete from its old plan.
         let actual = Self::read(&self.directory, lock)?;
@@ -258,7 +260,9 @@ pub(super) fn recover_trusted(
     trusted: &history::Trusted<'_>,
     check: &dyn Fn() -> ApiResult<()>,
 ) -> ApiResult<()> {
-    for directory in journal_candidates(parent, PREFIX, JOURNAL)? {
+    let directories=journal_candidates(parent, PREFIX, JOURNAL)?;
+    if !directories.is_empty(){crate::capability_process::require_managed_mutation()?;}
+    for directory in directories {
         check()?;
         // Unrecognized/mismatched ownership is retained. It is neither an
         // installed engine nor a reason to destroy a valid installed engine.

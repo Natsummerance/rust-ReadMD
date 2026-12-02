@@ -5,6 +5,12 @@ use super::*;
 
 const SAFETY_BYTES: u64 = 32 * 1024 * 1024;
 
+// This is an unwired primitive, not authorization to mutate mobile packs.
+// Production check/verify keep the existing managed-mutation gate below.
+#[cfg(any(target_os = "ios", target_os = "android", all(test, any(target_os = "macos", target_os = "linux"))))]
+#[path = "space/mobile.rs"]
+pub(super) mod mobile;
+
 #[derive(Debug, serde::Serialize)]
 pub(super) struct Plan {
     pub expanded_bytes: u64,
@@ -205,6 +211,7 @@ fn capacity(directory: &Path) -> ApiResult<(u64, u64)> {
 }
 
 pub(super) fn check(directory: &Path, lock: &Value) -> ApiResult<Option<Plan>> {
+    crate::capability_process::require_managed_mutation()?;
     #[cfg(windows)] {
         let (anchor, available, unit, identity) = windows_anchor::Anchor::read(directory)?;
         let mut plan = estimate(lock, unit)?;
@@ -230,18 +237,19 @@ pub(super) fn check(directory: &Path, lock: &Value) -> ApiResult<Option<Plan>> {
         Ok(Some(plan))
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))] {
-        // Other platforms retain their existing transactional writer. This
-        // Windows quota-aware preflight does not certify their disk admission.
         let _ = (directory, lock);
-        Ok(None)
+        Err(ApiError::new(422, "capability_install_failed").noted("reason", "space_query_unsupported"))
     }
 }
 
 pub(super) fn verify(plan: &Option<Plan>) -> ApiResult<()> {
+    crate::capability_process::require_managed_mutation()?;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if let Some(plan) = plan { plan.anchor.as_ref().ok_or_else(error)?.verify()?; }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let _ = plan;
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))] {
+        let _ = plan;
+        return Err(ApiError::new(422, "capability_install_failed").noted("reason", "space_query_unsupported"));
+    }
     Ok(())
 }
 

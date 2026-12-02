@@ -258,6 +258,7 @@ fn finish(id: &str, result: Result<(), String>) {
     });
 }
 fn download(app: &Arc<App>, entry: &Value, id: &str, _transfer: crate::capability_process::TransferReservation) -> Result<(), String> {
+    crate::capability_process::require_managed_mutation().map_err(|error|error.code)?;
     let total = entry["downloadBytes"]
         .as_u64()
         .ok_or("capability_catalog_invalid")?;
@@ -324,6 +325,7 @@ fn receive_pack(
 fn receive_bytes(
     app: &Arc<App>, entry: &Value, id: &str, total: u64, deadline: Instant, mut reader: impl Read,
 ) -> Result<tempfile::NamedTempFile, &'static str> {
+    crate::capability_process::require_managed_mutation().map_err(|_|"capability_install_failed")?;
     let temporary = app.paths.data_dir.join("capabilities/downloads");
     fs::create_dir_all(&temporary).map_err(|_| "capability_install_failed")?;
     let mut file =
@@ -364,6 +366,7 @@ fn receive_bytes(
     Ok(file)
 }
 fn start_uninstall(app: &Arc<App>, v: &Value) -> ApiResult<Response> {
+    crate::capability_process::require_managed_mutation()?;
     let owned = scope(app);
     let engine = v["id"].as_str().unwrap_or("");
     checked_entry(&app.paths.assets_dir, engine)?;
@@ -418,6 +421,9 @@ fn start_uninstall(app: &Arc<App>, v: &Value) -> ApiResult<Response> {
 }
 pub fn endpoint(app: &Arc<App>, v: &Value) -> ApiResult<Response> {
     let action = v["action"].as_str().unwrap_or("");
+    if matches!(action,"download"|"import"|"upload_start"|"upload_finish"|"uninstall_start") {
+        crate::capability_process::require_managed_mutation()?;
+    }
     if matches!(action, "upload_start" | "upload_finish") {
         return upload::endpoint(app, v);
     }
@@ -578,6 +584,7 @@ pub fn upload(app: &Arc<App>, req: &crate::server::Request) -> ApiResult<Respons
     if req.method != "POST" {
         return Err(ApiError::new(405, "method_not_allowed"));
     }
+    crate::capability_process::require_managed_mutation()?;
     let id = req.q("id").unwrap_or("");
     if !id.is_empty() {
         checked_entry(&app.paths.assets_dir, id)?;
@@ -596,6 +603,7 @@ pub(crate) fn cleanup_uploads(data: &Path) {
 /// Installation helper: no document indexing, no browser and no system engine
 /// lookup. NSIS uses the exact same catalog, verification and engine probe.
 pub fn install_cli(id: &str, assets: Option<&Path>) -> Result<(), String> {
+    crate::capability_process::require_managed_mutation().map_err(|error|error.code)?;
     let mut paths = crate::paths::AppPaths::resolve().map_err(|_| "capability_install_failed")?;
     if let Some(assets) = assets {
         paths.assets_dir = assets.to_path_buf();
@@ -625,6 +633,7 @@ pub(crate) fn office_pdfium(app: &Arc<App>) -> Result<crate::capability_packs::P
 }
 
 fn install_sync(app: &Arc<App>, id: &str, entry: &Value) -> Result<(), String> {
+    crate::capability_process::require_managed_mutation().map_err(|error|error.code)?;
     if entry["delivery"] == "offline-only" { return Err("capability_pack_unavailable".into()); }
     let transfer=crate::capability_process::reserve_transfer(&app.paths.data_dir,
         entry["downloadBytes"].as_u64().unwrap()).map_err(|e|e.code)?;
