@@ -38,6 +38,69 @@ public final class NativeDirectoryImportCheck {
         catch (IOException error) { check(code.equals(error.getMessage()), "expected " + code + ", got " + error.getMessage()); }
     }
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+    // Same bounded constant-code fixtures as mobile_import_resources_tests.rs.
+    // They never invoke a host WebP codec, and all canvases are at most 4x4.
+    private static void little(ByteArrayOutputStream out, int value, int count) {
+        for (int at = 0; at < count; at++) out.write((value >>> (8 * at)) & 255);
+    }
+    private static byte[] webpChunk(String kind, byte[] payload) {
+        if (kind.length() != 4 || payload.length > 4096) throw new AssertionError("bounded WebP fixture chunk");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] tag = kind.getBytes(StandardCharsets.US_ASCII); out.write(tag, 0, tag.length);
+        little(out, payload.length, 4); out.write(payload, 0, payload.length);
+        if ((payload.length & 1) != 0) out.write(0);
+        return out.toByteArray();
+    }
+    private static byte[] webpRiff(byte[]... chunks) {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        for (byte[] chunk : chunks) body.write(chunk, 0, chunk.length);
+        byte[] payload = body.toByteArray(); ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] riff = utf8("RIFF"), webp = utf8("WEBP"); out.write(riff, 0, riff.length);
+        little(out, payload.length + 4, 4); out.write(webp, 0, webp.length); out.write(payload, 0, payload.length);
+        return out.toByteArray();
+    }
+    private static void smallWebp(int width, int height) {
+        if (width < 1 || width > 4 || height < 1 || height > 4) throw new AssertionError("no oversized or OOM WebP fixtures");
+    }
+    private static byte[] webpPrefix(int width, int height, byte[] bits) {
+        smallWebp(width, height); ByteArrayOutputStream out = new ByteArrayOutputStream(); out.write(0x2f);
+        little(out, (width - 1) | ((height - 1) << 14) | (1 << 28), 4);
+        out.write(bits, 0, bits.length); return out.toByteArray();
+    }
+    private static final class WebpBits {
+        final byte[] bytes = new byte[32]; int at;
+        void write(int value, int count) {
+            for (int bit = 0; bit < count; bit++) { bytes[at / 8] |= ((value >>> bit) & 1) << (at % 8); at++; }
+        }
+        void single(int symbol) { write(1, 1); write(0, 1); write(1, 1); write(symbol, 8); }
+        byte[] result() { return Arrays.copyOf(bytes, (at + 7) / 8); }
+    }
+    private static byte[] webpLossless(int width, int height, int red, int green, int blue, int alpha) {
+        WebpBits bits = new WebpBits(); bits.write(0, 3); // no transforms/cache/meta-Huffman
+        for (int symbol : new int[]{green, red, blue, alpha, 1}) bits.single(symbol);
+        return webpPrefix(width, height, bits.result());
+    }
+    private static byte[] webpExtended(int width, int height) {
+        smallWebp(width, height); ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0x12); little(out, 0, 3); little(out, width - 1, 3); little(out, height - 1, 3);
+        return webpChunk("VP8X", out.toByteArray());
+    }
+    private static byte[] webpFrame(int width, int height, int x, byte[] image) {
+        smallWebp(width, height); ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (int value : new int[]{x / 2, 0, width - 1, height - 1, 20}) little(out, value, 3);
+        out.write(2); out.write(image, 0, image.length); return webpChunk("ANMF", out.toByteArray());
+    }
+    private static byte[] staticWebp() { return webpRiff(webpChunk("VP8L", webpLossless(3, 2, 11, 22, 33, 111))); }
+    private static byte[] losslessAnimation() {
+        return webpRiff(webpExtended(4, 2), webpChunk("ANIM", new byte[6]),
+                webpFrame(2, 2, 0, webpChunk("VP8L", webpLossless(2, 2, 200, 0, 0, 255))),
+                webpFrame(2, 2, 2, webpChunk("VP8L", webpLossless(2, 2, 0, 0, 200, 255))));
+    }
+    private static byte[] safeLossyHeader() {
+        // A 1x1 header only, deliberately not a full image. The new whitelist
+        // rejects its VP8 chunk before any decoder; never use huge dimensions.
+        return webpChunk("VP8 ", new byte[]{0x10, 0, 0, (byte)0x9d, 1, 0x2a, 1, 0, 1, 0});
+    }
     private static byte[] withBom(byte[] bom, byte[] bytes) {
         byte[] result = Arrays.copyOf(bom, bom.length + bytes.length);
         System.arraycopy(bytes, 0, result, bom.length, bytes.length); return result;
@@ -250,11 +313,23 @@ public final class NativeDirectoryImportCheck {
             scenario("missing-image-never-publishes-body-only-copy", () -> rejected("missing", utf8("![x](../images/missing.png)\n"), Collections.emptyMap(), "directory_import_missing_image"));
             scenario("actual-png-decoder-refuses-corrupt-data", () -> rejected("bad-image", utf8("![x](../images/bad.png)\n"), Collections.singletonMap("images/bad.png", utf8("not a PNG")), "directory_import_invalid_image"));
             scenario("name-and-decoded-image-format-must-agree", () -> rejected("wrong-format", utf8("![x](../images/fake.jpg)\n"), Collections.singletonMap("images/fake.jpg", png), "directory_import_invalid_image"));
-            scenario("webp-is-unsupported-with-a-safe-one-pixel-fixture", () -> {
-                // A synthetic, valid 1x1 lossless WebP encoded from a solid RGB
-                // pixel. No adversarial dimensions, frames or decoder calls.
-                byte[] webp = Base64.getDecoder().decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAdQmGIUqf+BiOh/AAA=");
-                rejected("webp-unsupported", utf8("![x](../images/pixel.webp)\n"), Collections.singletonMap("images/pixel.webp", webp), "directory_import_unsupported_image");
+            scenario("bounded-lossless-static-webp-imports-with-exact-source-bytes", () -> imported("webp-static", utf8("# 无损图\r\n![图](../images/静态.WEBP)\r\n"), Collections.singletonMap("images/静态.WEBP", staticWebp()), 1, 0));
+            scenario("bounded-lossless-animated-webp-imports-all-frames-and-keeps-bytes", () -> imported("webp-animation", utf8("# 无损动画\r\n![图](../images/moving.webp)\r\n"), Collections.singletonMap("images/moving.webp", losslessAnimation()), 1, 0));
+            scenario("lossy-webp-safe-one-pixel-header-is-explicitly-unsupported", () -> rejected("webp-lossy", utf8("![图](../images/lossy.webp)\n"), Collections.singletonMap("images/lossy.webp", webpRiff(safeLossyHeader())), "directory_import_unsupported_image"));
+            scenario("later-lossy-animation-frame-is-rejected-without-a-partial-import", () -> {
+                byte[] mixed = webpRiff(webpExtended(4, 2), webpChunk("ANIM", new byte[6]),
+                        webpFrame(2, 2, 0, webpChunk("VP8L", webpLossless(2, 2, 200, 0, 0, 255))),
+                        webpFrame(1, 1, 2, safeLossyHeader()));
+                rejected("webp-mixed-frames", utf8("![图](../images/mixed.webp)\n"), Collections.singletonMap("images/mixed.webp", mixed), "directory_import_unsupported_image");
+            });
+            scenario("high-risk-webp-prefixes-fail-before-decoding-and-retain-data", () -> {
+                // Both are 1x1 incomplete prefixes from the reviewed Rust
+                // tests. Neither contains a large image/entropy-group payload.
+                byte[][] prefixes = {new byte[]{0b100}, new byte[]{0b1}};
+                for (int at = 0; at < prefixes.length; at++) {
+                    byte[] risky = webpRiff(webpChunk("VP8L", webpPrefix(1, 1, prefixes[at])));
+                    rejected("webp-unsupported-prefix-" + at, utf8("![图](../images/prefix.webp)\n"), Collections.singletonMap("images/prefix.webp", risky), "directory_import_unsupported_image");
+                }
             });
             scenario("cancel-after-real-parse-retains-source-and-draft", () -> {
                 Fixture fixture = new Fixture("cancel", utf8("![x](../images/p.png)\n"), images("p.png")); AtomicBoolean allowed = new AtomicBoolean(true);
@@ -273,6 +348,7 @@ public final class NativeDirectoryImportCheck {
                         Thread.currentThread().interrupt();
                         fails(() -> reply(NativeKernel.importReferencesJson(utf8("![x](p.png)"))), "directory_import_cancelled");
                         fails(() -> reply(NativeKernel.checkImportImageJson("中文.png", png)), "directory_import_cancelled");
+                        fails(() -> reply(NativeKernel.checkImportImageJson("cancel.webp", staticWebp())), "directory_import_cancelled");
                         check(Thread.currentThread().isInterrupted(), "JNI cancellation does not consume the Java interrupt flag");
                     } catch (Throwable failure) { error.set(failure); } finally { Thread.interrupted(); }
                 }, "native-directory-cancel-check");

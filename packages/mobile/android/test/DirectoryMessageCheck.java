@@ -12,7 +12,7 @@ public final class DirectoryMessageCheck {
     public static void main(String[] codes) throws Exception {
         Map<String, String[]> expected = new LinkedHashMap<>();
         expected.put("directory_import_invalid_image", new String[]{"图片已损坏", "image is damaged"});
-        expected.put("directory_import_unsupported_image", new String[]{"WebP 暂不可导入", "WebP import is temporarily unavailable"});
+        expected.put("directory_import_unsupported_image", new String[]{"部分 WebP 变体", "some WebP variants"});
         expected.put("directory_import_encoding", new String[]{"编码", "encoding"});
         expected.put("directory_import_references", new String[]{"图片引用", "Image references"});
         expected.put("directory_import_analysis_failed", new String[]{"解析校验", "analysis could not be completed"});
@@ -40,6 +40,8 @@ public final class DirectoryMessageCheck {
                 String corrupt = (String)mapper.invoke(null, new IOException("directory_import_invalid_image"));
                 String encoding = (String)mapper.invoke(null, new IOException("directory_import_encoding"));
                 String references = (String)mapper.invoke(null, new IOException("directory_import_references"));
+                check(!unsupported.contains(language == 0 ? "WebP 暂不可导入" : "WebP import is temporarily unavailable"), "supported WebP variants are not described as unavailable");
+                check(unsupported.contains("PNG") && unsupported.contains("JPEG") && unsupported.contains("GIF"), "unsupported variants retain a practical conversion suggestion");
                 check(!unsupported.equals(corrupt), "unsupported WebP differs from corrupt image failure");
                 check(!encoding.equals(references), "encoding failure differs from reference syntax failure");
                 check(!unsupported.equals(unknown) && !corrupt.equals(unknown) && !encoding.equals(unknown) && !references.equals(unknown), "known failures do not fall through to the generic message");

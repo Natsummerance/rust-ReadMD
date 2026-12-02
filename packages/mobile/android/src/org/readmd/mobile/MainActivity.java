@@ -450,7 +450,7 @@ public final class MainActivity extends Activity {
             case "directory_import_changed": message = words("读取期间原文件或图片已变化，请重新选择。", "The source document or an image changed during reading. Select it again."); break;
             case "directory_import_budget": message = words("超过导入上限：合计 32 MiB、单图 8 MiB、最多 64 张图片。", "Import limit exceeded: 32 MiB total, 8 MiB per image and 64 images."); break;
             case "directory_import_invalid_image": message = words("图片已损坏，或内容与文件格式不符。未导入不完整副本。", "An image is damaged or its contents do not match its file format. An incomplete copy was not imported."); break;
-            case "directory_import_unsupported_image": message = words("暂不支持此图片格式或内容；WebP 暂不可导入。请先转换为 PNG、JPEG 或 GIF。", "This image format or content is not supported. WebP import is temporarily unavailable. Convert it to PNG, JPEG or GIF first."); break;
+            case "directory_import_unsupported_image": message = words("此图片格式或变体暂不支持（包括部分 WebP 变体）。请先转换为 PNG、JPEG 或 GIF。", "This image format or variant is not supported yet (including some WebP variants). Convert it to PNG, JPEG or GIF first."); break;
             case "directory_import_encoding": message = words("无法无损解析文档或图片路径的编码。请检查编码，或另存 UTF-8 副本后重试。", "The document or image-path encoding cannot be decoded losslessly. Check its encoding or save a UTF-8 copy and try again."); break;
             case "directory_import_references": message = words("无法完整解析图片引用，请检查 HTML 图片或编码路径。未导入不完整副本。", "Image references could not be fully parsed. Check HTML images or encoded paths. An incomplete copy was not imported."); break;
             case "directory_import_analysis_failed": message = words("无法完成文档与图片的解析校验，请稍后重试。", "Document and image analysis could not be completed. Try again later."); break;
