@@ -11,6 +11,7 @@ function sanitizeSettings(input) {
   const choices = {
     theme: ['auto', 'light', 'dark', 'sepia'], pvLayout: ['left', 'right', 'top', 'bottom', 'none'],
     readingFont: ['sans', 'serif'], readingWidth: ['narrow', 'normal', 'wide'], readingLeading: ['compact', 'normal', 'relaxed'],
+    readingHeadingColor: ['default', 'blue', 'green', 'purple'], readingBoldColor: ['default', 'blue', 'green', 'purple'],
   };
   for (const [key, values] of Object.entries(choices)) if (values.includes(input[key])) result[key] = input[key];
   for (const key of ['autoReload', 'pvSync', 'closeToTray']) if (typeof input[key] === 'boolean') result[key] = input[key];
@@ -21,7 +22,63 @@ function sanitizeSettings(input) {
   return result;
 }
 
+let settingsSaveQueue = Promise.resolve();
+let mobileSettingsRead = null;
+let mobileSettingsObserved = sanitizeSettings(state);
+const mobileSettingsPending = new Map();
+
+function mobileSettingsEnabled() {
+  return !hasPy && window.READMD_MOBILE === true && window.READMD_ENGINE === 'rust';
+}
+function mobileSettingsFailure(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+function reportMobileSettingsFailure(action, error) {
+  const reason = (typeof apiMessage === 'function' && apiMessage({ error_code: error.code }, 'audit.invalidResponse'))
+    || 'The preferences service could not complete the request.';
+  const key = action === 'load' ? 'reader.preferencesLoadFailed' : 'reader.preferencesSaveFailed';
+  const message = window.i18n?.t(key, { error: reason });
+  showToast(message && message !== key ? message : `Could not ${action} reading preferences: ${reason}`);
+}
+async function requestMobileSettings(patch) {
+  let response, result;
+  try {
+    response = await apiFetch('/api/settings', patch ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) } : {});
+    result = await response.json();
+  } catch (_) { throw mobileSettingsFailure('settings_request_failed'); }
+  if (!response.ok || result?.ok === false) {
+    const code = typeof result?.error_code === 'string' && /^[a-z0-9_]{1,96}$/.test(result.error_code)
+      ? result.error_code : 'settings_request_failed';
+    throw mobileSettingsFailure(code);
+  }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw mobileSettingsFailure('settings_response_invalid');
+  if (patch) {
+    if (result.ok !== true || result.persisted !== true || !result.settings || typeof result.settings !== 'object' || Array.isArray(result.settings)
+        || Object.entries(patch).some(([key, value]) => result.settings[key] !== value)) throw mobileSettingsFailure('settings_response_invalid');
+  } else if (Object.hasOwn(result, 'ok') || Object.hasOwn(result, 'settings')) throw mobileSettingsFailure('settings_response_invalid');
+  return sanitizeSettings(patch ? result.settings : result);
+}
 async function loadSettings() {
+  if (mobileSettingsEnabled()) {
+    if (mobileSettingsRead) return mobileSettingsRead;
+    const pending = new Set(mobileSettingsPending.keys()), before = sanitizeSettings(state);
+    const work = (async () => {
+      try {
+        const loaded = await requestMobileSettings();
+        for (const [key, value] of Object.entries(loaded)) {
+          // A pending write, even one acknowledged while this read was in
+          // flight, belongs to the user's current choice rather than this GET.
+          if (!pending.has(key) && !mobileSettingsPending.has(key) && state[key] === before[key]) state[key] = value;
+        }
+        mobileSettingsObserved = sanitizeSettings(state);
+      } catch (error) { reportMobileSettingsFailure('load', error); }
+      applySettings();
+    })();
+    mobileSettingsRead = work;
+    try { return await work; } finally { if (mobileSettingsRead === work) mobileSettingsRead = null; }
+  }
   try {
     if (hasPy) {
       const s = await py.get_settings();
@@ -34,7 +91,6 @@ async function loadSettings() {
   applySettings();
 }
 
-let settingsSaveQueue = Promise.resolve();
 function saveSettings() {
   const s = {
     theme: state.theme, fontSize: state.fontSize, lineWidth: state.lineWidth, aiPanelWidth: state.aiPanelWidth,
@@ -43,16 +99,33 @@ function saveSettings() {
     pvSplitX: state.pvSplitX, pvSplitY: state.pvSplitY,
     readingFont: state.readingFont, readingWidth: state.readingWidth, readingLeading: state.readingLeading,
   };
-  // Serialize native writes so a slower old request cannot persist over the latest choice.
+  const mobile = mobileSettingsEnabled();
+  const preferences = sanitizeSettings(mobile ? state : s);
+  let pending;
+  if (mobile) {
+    for (const [key, value] of Object.entries(preferences)) {
+      if (value !== mobileSettingsObserved[key]) mobileSettingsPending.set(key, { value });
+    }
+    mobileSettingsObserved = preferences;
+    pending = new Map(mobileSettingsPending);
+    if (!pending.size) return settingsSaveQueue;
+  }
+  // Serialize writes. Each mobile acknowledgement can clear only the exact
+  // queued choice; a later edit, including a change back, remains pending.
   settingsSaveQueue = settingsSaveQueue.then(async () => {
     try {
-      if (hasPy) {
-        const result = await py.save_settings(sanitizeSettings(s));
+      if (mobile) {
+        if (mobileSettingsRead) await mobileSettingsRead;
+        await requestMobileSettings(Object.fromEntries([...pending].map(([key, entry]) => [key, entry.value])));
+        for (const [key, entry] of pending) if (mobileSettingsPending.get(key) === entry) mobileSettingsPending.delete(key);
+      } else if (hasPy) {
+        const result = await py.save_settings(preferences);
         if (result === false || result?.ok === false) throw new Error(result?.error || window.i18n.t('audit.invalidResponse'));
-      } else localStorage.setItem('readmd-settings', JSON.stringify(sanitizeSettings(s)));
+      } else localStorage.setItem('readmd-settings', JSON.stringify(preferences));
       return true;
     } catch (e) {
-      showToast(window.i18n.t('toast.saveFailed', { error: e.message }));
+      if (mobile) reportMobileSettingsFailure('save', e);
+      else showToast(window.i18n.t('toast.saveFailed', { error: e.message }));
       return false;
     }
   });

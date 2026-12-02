@@ -798,6 +798,7 @@
     catch (_) { return {}; }
   }
   async function loadReadingColors() {
+    if (typeof mobileSettingsEnabled === 'function' && mobileSettingsEnabled()) return;
     try {
       const settings = hasPy ? await py.get_settings() : localReadingColors();
       for (const key of Object.keys(COLOR_PROPERTIES)) {
@@ -814,6 +815,7 @@
     state[key] = value;
     applyReadingInk(document.body);
     syncPrefsPanel();
+    if (typeof mobileSettingsEnabled === 'function' && mobileSettingsEnabled()) { void saveSettings(); return; }
     settingsSaveQueue = settingsSaveQueue.then(async () => {
       try {
         const patch = { [key]: value };
