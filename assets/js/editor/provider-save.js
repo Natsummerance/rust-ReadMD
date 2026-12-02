@@ -319,6 +319,83 @@ window.ReadMDProviderSave = (() => {
     return new Blob([bytes], { type: mime });
   }
 
+  function bundleText(key) {
+    return providerText('export.' + key) || ({
+      copyChooseTitle: ['另存副本', 'Save a copy'],
+      copyChooseDescription: ['另存当前正文。图片包为 ZIP，包含正文和本地图片；原件、草稿和待审状态均保留。', 'Save the visible text. An image bundle is a ZIP with the text and local images. Originals, drafts and pending review are retained.'],
+      copyMarkdown: ['单个文件', 'Single file'],
+      copyZip: ['图片包', 'Image bundle'],
+      bundlePathRequired: ['Markdown 包暂需已打开的本地文档。新建文档仍可另存为单个文件；草稿和审阅已保留。', 'A Markdown package currently needs an opened local document. You can save a new document as a single file. Draft and review are retained.'],
+      bundleStagedUnsupported: ['Markdown 包暂不支持此文档的暂存资源。请保留文档和资源；草稿和审阅已保留。', 'This document has staged resources that Markdown packages do not support yet. Keep the document and resources. Draft and review are retained.'],
+      bundleSourceChanged: ['源文件或图片已变化，未生成此副本。请重新选择或导入文档和图片；草稿和审阅已保留。', 'The source document or an image changed. This copy was not created. Select or import the document and images again. Draft and review are retained.'],
+      bundleNotAuthorized: ['无法确认文档及图片的读取权限。请重新选择或导入它们所在的共同目录；草稿和审阅已保留。', 'Read access to the document and images could not be verified. Select or import their shared folder again. Draft and review are retained.'],
+      bundleResourceMissing: ['找不到引用的本地图片。请补齐图片后重试；草稿和审阅已保留。', 'A referenced local image is missing. Restore it and retry. Draft and review are retained.'],
+      bundleUnsupported: ['此图片或引用暂不支持打包，未生成缺资源副本。草稿和审阅已保留。', 'An image or reference cannot be packaged yet. No incomplete copy was created. Draft and review are retained.'],
+      bundleEncoding: ['当前编码无法无损打包这些内容。草稿和审阅已保留。', 'The current encoding cannot package this content without loss. Draft and review are retained.'],
+      bundleBudget: ['Markdown 包超过上限：合计 32 MiB、单图 8 MiB、最多 64 张图片。草稿和审阅已保留。', 'Markdown package limit exceeded: 32 MiB total, 8 MiB per image and 64 images. Draft and review are retained.'],
+      bundleUnavailable: ['当前版本暂无法生成 Markdown 包。可另存为单个文件；草稿和审阅已保留。', 'This version cannot create a Markdown package yet. You can save a single file. Draft and review are retained.'],
+      bundleFailed: ['无法生成或核验 Markdown 包。草稿和审阅已保留，请重试。', 'The Markdown package could not be created or verified. Draft and review are retained. Retry when ready.'],
+      bundleDestinationUnverified: ['无法确认 ZIP 副本已完整保存，请检查所选位置。草稿和审阅仍保留。', 'The ZIP copy could not be confirmed as fully saved. Check the selected location. Draft and review are retained.']
+    }[key]?.[chinese() ? 0 : 1] || invalidResponseMessage());
+  }
+  function bundleFailure(code) {
+    const key = {
+      document_bundle_source_changed: 'bundleSourceChanged', document_bundle_resource_changed: 'bundleSourceChanged', copy_snapshot_changed: 'bundleSourceChanged',
+      document_bundle_not_authorized: 'bundleNotAuthorized', document_bundle_resource_missing: 'bundleResourceMissing',
+      document_bundle_unsupported_reference: 'bundleUnsupported', document_bundle_unsupported_image: 'bundleUnsupported',
+      document_bundle_encoding: 'bundleEncoding', encoding_unrepresentable: 'bundleEncoding', unsupported_encoding: 'bundleEncoding',
+      document_bundle_budget: 'bundleBudget'
+    }[code] || 'bundleFailed';
+    return new Error(bundleText(key));
+  }
+  function bundleArchivePath(path) {
+    return typeof path === 'string' && path && new TextEncoder().encode(path).byteLength <= 1024 &&
+      !/[\\:\u0000-\u001f\u007f]/.test(path) && path.split('/').every(part => part && part !== '.' && part !== '..');
+  }
+  async function nativeBundleBlob(frozen) {
+    if (typeof frozen.content !== 'string' || typeof frozen.path !== 'string') throw bundleFailure('document_bundle_invalid');
+    const source = new TextEncoder().encode(frozen.content), path = new TextEncoder().encode(frozen.path);
+    if (source.byteLength > maxCopyBytes) throw bundleFailure('document_bundle_budget');
+    if (path.byteLength > 4096 || !window.crypto?.randomUUID) throw bundleFailure('document_bundle_invalid');
+    const snapshotId = window.crypto.randomUUID(), revision = await copyDigest(source);
+    const encoding = copyEncoding(frozen.encoding), lineEnding = copyLineEnding(frozen.content);
+    const sourcePath = btoa(String.fromCharCode(...path)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    let response, result;
+    try {
+      response = await apiFetch('/api/document/bundle-copy', { method: 'POST', headers: {
+        'Content-Type': 'application/octet-stream', 'X-ReadMD-Copy-Encoding': encoding,
+        'X-ReadMD-Copy-Revision': revision, 'X-ReadMD-Copy-Line-Ending': lineEnding,
+        'X-ReadMD-Bundle-Snapshot-Id': snapshotId, 'X-ReadMD-Bundle-Source-Path-B64': sourcePath
+      }, body: source });
+      if ([404, 405, 501].includes(response.status)) throw new Error(bundleText('bundleUnavailable'));
+      result = await response.json();
+    } catch (error) {
+      if ([404, 405, 501].includes(response?.status)) throw new Error(bundleText('bundleUnavailable'));
+      throw bundleFailure('document_bundle_failed');
+    }
+    if (result?.error_code === 'cancelled' || result?.canceled === true) return null;
+    if (!response.ok || result?.ok !== true) throw bundleFailure(result?.error_code);
+    const entries = result.entries;
+    if (result.snapshot_id !== snapshotId || result.format !== 'markdown-bundle' || result.mime !== 'application/zip' || result.mode !== 'artifact' ||
+        result.text_revision !== revision || result.encoding !== encoding || result.line_ending !== lineEnding || result.transfer_encoding !== 'base64' ||
+        result.exported_copy !== true || result.artifact_only !== true || Object.hasOwn(result, 'saved') || Object.hasOwn(result, 'review') ||
+        !Number.isSafeInteger(result.size) || result.size < 1 || result.size > maxCopyBytes || !/^[a-f0-9]{64}$/.test(result.sha256 || '') ||
+        !/^[a-f0-9]{64}$/.test(result.manifest_sha256 || '') || !bundleArchivePath(result.document_path) ||
+        !Number.isSafeInteger(result.image_count) || result.image_count < 0 || result.image_count > 64 || !Array.isArray(entries) || entries.length !== result.image_count + 1 ||
+        entries.some(entry => !entry || !bundleArchivePath(entry.path) || !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > (entry.path === result.document_path ? maxCopyBytes : 8 * 1024 * 1024) || !/^[a-f0-9]{64}$/.test(entry.sha256 || '')) ||
+        new Set(entries.map(entry => entry.path.replace(/[A-Z]/g, char => char.toLowerCase()))).size !== entries.length || !entries.some(entry => entry.path === result.document_path) ||
+        entries.reduce((total, entry) => total + entry.size, 0) > result.size ||
+        typeof result.bytes_base64 !== 'string' || result.bytes_base64.length !== Math.ceil(result.size / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(result.bytes_base64)) throw bundleFailure('document_bundle_invalid');
+    let binary;
+    try { binary = atob(result.bytes_base64); } catch (_) { throw bundleFailure('document_bundle_invalid'); }
+    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0)), end = bytes.length - 22;
+    // Only the trusted core builds ZIP entries. This is transport/framing
+    // verification; mobile JavaScript never extracts or recompresses a ZIP.
+    if (bytes.length !== result.size || end < 4 || bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4 ||
+        bytes[end] !== 80 || bytes[end + 1] !== 75 || bytes[end + 2] !== 5 || bytes[end + 3] !== 6 || await copyDigest(bytes) !== result.sha256) throw bundleFailure('document_bundle_invalid');
+    return new Blob([bytes], { type: 'application/zip' });
+  }
+
   async function saveNativeCopySnapshot(snapshot, options) {
     if (snapshot.tab?.mode === 'office-preview') return false;
     const prepared = snapshot.reviewPrepared === true;
@@ -327,9 +404,17 @@ window.ReadMDProviderSave = (() => {
     const head = window.ReadMDReview?.snapshot?.(snapshot.tab) || snapshot.tab?._recoveryReview;
     const review = head ? { document_id: head.document_id, generation: head.generation,
       review_revision: head.review_revision, revision: head.revision } : null;
+    let choice, destinationStarted = false;
     try {
       if (typeof window.ReadMDNativeSaveDocument !== 'function') throw new Error(window.i18n.t('audit.invalidResponse'));
+      choice = window.READMD_MOBILE === true ? await askChoice(bundleText('copyChooseTitle'), bundleText('copyChooseDescription'), [
+        { id: 'markdown', label: bundleText('copyMarkdown'), kind: 'accent' },
+        { id: 'zip', label: bundleText('copyZip') }, { id: 'cancel', label: window.i18n.t('common.cancel') }
+      ]) : 'markdown';
+      if (!['markdown', 'zip'].includes(choice)) return false;
+      if (choice === 'zip' && !frozen.path) throw new Error(bundleText('bundlePathRequired'));
       if (frozen.assets.length) {
+        if (choice === 'zip') throw new Error(bundleText('bundleStagedUnsupported'));
         const asset = frozen.assets[0];
         const name = String(asset?.reference || asset?.path || '…').split(/[\\/]/).pop();
         throw new Error(window.i18n.t('warn.asset_copy_failed', { name }));
@@ -338,9 +423,11 @@ window.ReadMDProviderSave = (() => {
       // review edit/flush is blocked by an external inode replacement, retain
       // this exact body and its acknowledged watermark before opening Files.
       if (!window.ReadMDRecovery?.preserveNativeCopy || await window.ReadMDRecovery.preserveNativeCopy(frozen, review) !== true) throw new Error(recoveryFailureMessage());
-      const suggested = String(frozen.name || 'document.md').replace(/[\\/]/g, '_');
-      const blob = await nativeCopyBlob(frozen);
+      let suggested = String(frozen.name || 'document.md').replace(/[\\/]/g, '_');
+      const blob = choice === 'zip' ? await nativeBundleBlob(frozen) : await nativeCopyBlob(frozen);
       if (!blob) return false;
+      if (choice === 'zip') suggested = suggested.replace(/\.[^.]+$/, '') + '.zip';
+      destinationStarted = true;
       const outcome = await window.ReadMDNativeSaveDocument(blob, suggested);
       if (!outcome || outcome.canceled) return false;
       if (outcome.saved !== true || outcome.exportedCopy !== true) throw new Error(window.i18n.t('audit.invalidResponse'));
@@ -348,7 +435,7 @@ window.ReadMDProviderSave = (() => {
       // A native copy receipt never changes the original identity, review,
       // dirty state or recovery snapshot, including when exit was requested.
       return !options.exitAfterSave;
-    } catch (error) { providerSaveFailure(error.message); return false; }
+    } catch (error) { providerSaveFailure(choice === 'zip' && destinationStarted ? bundleText('bundleDestinationUnverified') : error.message); return false; }
     finally { if (prepared) window.ReadMDReview?.finishSave(snapshot.tab); }
   }
 

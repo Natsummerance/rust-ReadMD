@@ -11,6 +11,7 @@ function check(value, message) { assert.ok(value, message); checks++; }
 function loadSaveModules(context) {
   context.window.crypto ||= webcrypto;
   context.TextEncoder ||= TextEncoder;context.Uint8Array ||= Uint8Array;context.atob ||= atob;
+  context.askChoice ||= async () => 'markdown';
   context.apiFetch ||= async (route, request) => {
     assert.equal(route, '/api/document/encode-copy');
     assert.equal(request.headers['Content-Type'], 'application/octet-stream');

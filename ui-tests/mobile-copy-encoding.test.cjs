@@ -47,6 +47,7 @@ function fixture(options = {}) {
   const context = vm.createContext({ window, state, hasPy: false, TextEncoder, Uint8Array, Blob, atob, setTimeout, clearTimeout,
     getActiveTab: () => tab, saveEditOnce: async () => false, commitDocumentSave: () => { throw Error('Copy cannot commit or retarget'); },
     saveAsSnapshot: async () => { throw Error('Native copy must use its own path'); },
+    askChoice: async () => 'markdown',
     confirmAction: async choice => {
       calls.push({ action: 'confirm-utf8', choice });
       if (options.holdConfirm) { options.holdConfirm.entered.resolve();await options.holdConfirm.release.promise; }

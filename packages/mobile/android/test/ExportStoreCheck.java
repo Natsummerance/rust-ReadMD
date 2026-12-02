@@ -62,6 +62,7 @@ public final class ExportStoreCheck {
             check(entries(directory) == 1, "successful and failed writes leave no private snapshot after close");
             check("application/pdf".equals(ExportStore.mimeType("中文报告.PDF")), "PDF uses its native document MIME type");
             check("application/epub+zip".equals(ExportStore.mimeType("中文书籍.EPUB")), "EPUB uses its native document MIME type");
+            check("application/zip".equals(ExportStore.mimeType("Markdown和图片.ZIP")), "ZIP uses its native archive MIME type");
             check("text/html".equals(ExportStore.mimeType("中文报告.HTML")), "HTML uses its native document MIME type");
             check("text/html".equals(ExportStore.mimeType("report.htm")), "HTM uses its native document MIME type");
             check("text/markdown".equals(ExportStore.mimeType("notes.md")), "Markdown keeps its MIME type");
@@ -85,7 +86,10 @@ public final class ExportStoreCheck {
             verifyEpub(directory, epubFixture());
             if (args.length > 1) verifyEpub(directory, Files.readAllBytes(Paths.get(args[1])));
             check(entries(directory) == 1, "EPUB success, corruption and cancellation clean private snapshots");
-            for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", null}) {
+            verifyZip(directory, zipFixture());
+            if (args.length > 2) verifyZip(directory, Files.readAllBytes(Paths.get(args[2])));
+            check(entries(directory) == 1, "ZIP success, corruption and cancellation clean only private snapshots");
+            for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", "../escape.zip", "a/b.zip", "a\\b.ZIP", ".hidden.zip", "file:///copy.zip", "copy.zip.exe", "copy.zip\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");
             }
             rejects(() -> new ExportStore(directory, "large.md", ExportStore.MAX_BYTES + 1), "oversize metadata rejected before file creation");
@@ -145,6 +149,7 @@ public final class ExportStoreCheck {
                 store.append(chunks++, encode(Arrays.copyOfRange(epub, at, Math.min(epub.length, at + ExportStore.CHUNK_BYTES))));
             store.seal(chunks);
             store.requireStandalone(source -> { throw new AssertionError("EPUB must never enter the Markdown decoder"); }, () -> true);
+            rejects(() -> store.requireStandalone(source -> { throw new AssertionError("canceled EPUB must not be inspected"); }, () -> false), "canceled EPUB does not reach picker admission");
             ByteArrayOutputStream copied = new ByteArrayOutputStream(); store.copyTo(copied, () -> true);
             check(Arrays.equals(epub, copied.toByteArray()), "EPUB binary survives chunking and provider write unchanged");
             store.verify(new ByteArrayInputStream(copied.toByteArray()), () -> true);
@@ -162,6 +167,62 @@ public final class ExportStoreCheck {
             ByteArrayOutputStream polluted = new ByteArrayOutputStream(); store.copyTo(polluted, () -> true);
             rejects(() -> store.verify(new ByteArrayInputStream(polluted.toByteArray()), () -> true), "changed staging and target cannot replace sealed EPUB digest");
         }
+    }
+
+    private static void verifyZip(Path directory, byte[] zip) throws Exception {
+        byte[] original = zip.clone();
+        try (ExportStore store = new ExportStore(directory, "Markdown和图片.ZIP", zip.length)) {
+            rejects(() -> store.copyTo(new ByteArrayOutputStream(), () -> true), "unsealed ZIP cannot reach provider");
+            int chunks = 0;
+            for (int at = 0; at < zip.length; at += ExportStore.CHUNK_BYTES)
+                store.append(chunks++, encode(Arrays.copyOfRange(zip, at, Math.min(zip.length, at + ExportStore.CHUNK_BYTES))));
+            store.seal(chunks);
+            store.requireStandalone(source -> { throw new AssertionError("ZIP is opaque, not Markdown or an archive to extract"); }, () -> true);
+            check(true, "ZIP bypasses bare Markdown resource gate without opening archive entries");
+            rejects(() -> store.requireStandalone(source -> { throw new AssertionError("canceled ZIP must not be inspected"); }, () -> false), "canceled ZIP cannot pass picker admission");
+            rejects(() -> store.append(0, "YQ=="), "sealed ZIP cannot be appended");
+            ByteArrayOutputStream copied = new ByteArrayOutputStream(); store.copyTo(copied, () -> true);
+            check(Arrays.equals(zip, copied.toByteArray()), "ZIP and image bytes survive native chunks/provider write exactly");
+            store.verify(new ByteArrayInputStream(copied.toByteArray()), () -> true);
+            byte[] corrupt = zip.clone(); corrupt[corrupt.length / 2] ^= 1;
+            rejects(() -> store.verify(new ByteArrayInputStream(corrupt), () -> true), "same-size ZIP corruption cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(zip, zip.length - 1)), () -> true), "truncated ZIP cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(zip, zip.length + 1)), () -> true), "oversized ZIP cannot be acknowledged");
+            rejects(() -> store.verify(null, () -> true), "unreadable ZIP target cannot be acknowledged");
+            rejects(() -> store.verify(new ByteArrayInputStream(zip), () -> false), "canceled ZIP readback cannot be acknowledged");
+            ByteArrayOutputStream canceled = new ByteArrayOutputStream();
+            rejects(() -> store.copyTo(canceled, () -> false), "canceled ZIP does not write provider bytes");
+            check(canceled.size() == 0, "ZIP cancellation precedes first provider write");
+            rejects(() -> store.copyTo(new OutputStream() {
+                @Override public void write(int value) throws IOException { throw new IOException("provider interrupted"); }
+            }, () -> true), "ZIP provider write failure propagates without success");
+            try (Stream<Path> paths = Files.list(directory)) {
+                Path temporary = paths.filter(path -> path.getFileName().toString().startsWith("save-")).findFirst().orElseThrow(AssertionError::new);
+                Files.write(temporary, corrupt);
+            }
+            ByteArrayOutputStream polluted = new ByteArrayOutputStream(); store.copyTo(polluted, () -> true);
+            rejects(() -> store.verify(new ByteArrayInputStream(polluted.toByteArray()), () -> true), "changed staging and target cannot redefine sealed ZIP digest");
+            check(Arrays.equals(zip, original), "native ZIP save does not change source bytes");
+        }
+    }
+
+    private static byte[] zipFixture() throws IOException {
+        StringBuilder body = new StringBuilder("\ufeff# Markdown和图片\r\n\r\n![图](images/红 图.png)\r\n");
+        for (int at = 0; at < 4000; at++) body.append("中文行 ").append(at).append(" 📝\r\n");
+        byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=");
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            String[] names = {"note.md", "images/红 图.png"};
+            byte[][] sources = {body.toString().getBytes(StandardCharsets.UTF_8), png};
+            for (int at = 0; at < names.length; at++) {
+                CRC32 crc = new CRC32(); crc.update(sources[at]);
+                ZipEntry entry = new ZipEntry(names[at]); entry.setMethod(ZipEntry.STORED); entry.setSize(sources[at].length); entry.setCrc(crc.getValue());
+                zip.putNextEntry(entry); zip.write(sources[at]); zip.closeEntry();
+            }
+        }
+        byte[] bytes = output.toByteArray();
+        check(bytes.length > ExportStore.CHUNK_BYTES * 2, "trusted Markdown/image ZIP fixture spans several native chunks");
+        return bytes;
     }
     private static byte[] epubFixture() throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();

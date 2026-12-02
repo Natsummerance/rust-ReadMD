@@ -12,7 +12,7 @@ fn error(code:&str)->ApiError{ApiError::new(if code=="copy_snapshot_changed"{409
 fn check()->ApiResult<()>{if crate::speech::cancelled(){Err(error("cancelled"))}else{Ok(())}}
 fn digest(bytes:&[u8])->String{format!("{:x}",Sha256::digest(bytes))}
 
-fn line_ending(source:&str)->&'static str{
+pub(crate) fn line_ending(source:&str)->&'static str{
     let(mut lf,mut cr,mut crlf)=(false,false,false);let mut bytes=source.bytes().peekable();
     while let Some(byte)=bytes.next(){match byte{
         b'\r' if bytes.peek()==Some(&b'\n')=>{crlf=true;bytes.next();},
@@ -25,7 +25,7 @@ fn charset(encoding:&str)->&str{match encoding{
     "utf-8-sig"=>"utf-8","utf-16-le"=>"utf-16le","utf-16-be"=>"utf-16be",
     "cp1252"=>"windows-1252","latin-1"=>"iso-8859-1","ascii"=>"us-ascii",other=>other,
 }}
-fn round_trips(bytes:&[u8],source:&str,encoding:&str)->bool{
+pub(crate) fn round_trips(bytes:&[u8],source:&str,encoding:&str)->bool{
     let decoded=match encoding{
         "utf-8"=>std::str::from_utf8(bytes).ok().map(std::borrow::Cow::Borrowed),
         "utf-8-sig"=>bytes.strip_prefix(&[0xef,0xbb,0xbf]).and_then(|bytes|std::str::from_utf8(bytes).ok()).map(std::borrow::Cow::Borrowed),

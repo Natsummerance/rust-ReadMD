@@ -121,6 +121,7 @@ pub mod code_highlight;
 /// Encoding detection and non-lossy encoding for the editor save path.
 pub mod text_encoding;
 pub(crate) mod document_copy;
+pub(crate) mod mobile_document_bundle;
 /// TrueType subset embedding (CIDFontType2 / Identity-H) for the PDF writer.
 pub mod pdf_fonts;
 /// OMML tree reader + MathML writer shared by EPUB/PDF math.

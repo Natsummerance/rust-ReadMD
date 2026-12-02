@@ -18,6 +18,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 mod chat_stream;
 mod upload;
+#[path = "mobile_document_bundle_api.rs"]
+mod mobile_document_bundle_api;
 #[cfg(unix)]
 pub(crate) use upload::unix::Directory as AnchoredDirectory;
 pub(crate) mod provider_write_plan;
@@ -702,6 +704,7 @@ pub const ROUTES: &[(&str, Handler)] = &[
     ("/raw", h_raw),
     ("/api/save", h_save),
     ("/api/document/encode-copy", crate::document_copy::handle), // KERNEL BRIDGE
+    ("/api/document/bundle-copy", mobile_document_bundle_api::handle), // KERNEL BRIDGE
     ("/api/upload", h_upload),
     ("/api/rename", h_rename), // KERNEL BRIDGE — non-parity, see its doc comment
     ("/api/rename/status", h_rename_status),
@@ -1524,7 +1527,7 @@ fn authorize(app: &Arc<App>, req: &Request, local_port: u16) -> ApiResult<()> {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
         // Match the router's accepted trailing-slash aliases before dispatch.
-        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/document/encode-copy"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor"|"/api/mobile-handoff") && !app_token_authorized(app, req) {
+        if matches!(req.path.trim_end_matches('/'), "/api/drawing"|"/api/save"|"/api/document/encode-copy"|"/api/document/bundle-copy"|"/api/review"|"/api/review/ai"|"/api/ai/tasks"|"/api/export/snapshot"|"/api/rename"|"/api/rename/status"|"/api/rename/abandon"|"/api/rename/refactor"|"/api/mobile-handoff") && !app_token_authorized(app, req) {
             return Err(ApiError::plain_text(403, "forbidden"));
         }
     }
@@ -1985,10 +1988,13 @@ fn py_basename(p: &str) -> String {
 /// `GET /api/file` (`readmd.py:3015`) and by the AI-derived-name branch of
 /// `_do_save` itself (`readmd.py:3548-3553`).  `/api/list`, `/api/file` and
 /// `/raw` consult nothing at all.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct SaveAuthorization {
     identity: crate::document_operations::FileIdentity,
     revision: String,
+    // Optional proof of the bytes observed by the trusted open/save flow. A
+    // decoded revision alone cannot detect a BOM/encoding-only disk change.
+    raw_fingerprint: Option<crate::document_operations::FileFingerprint>,
 }
 
 // Keep the observation made before potentially slow resource work, and check
@@ -2033,7 +2039,24 @@ pub(crate) fn remember_authorized_save(path: &Path) {
 }
 
 pub(crate) fn remember_authorized_save_verified(path: &Path, identity: crate::document_operations::FileIdentity, revision: String) {
-    if let Ok(mut set) = authorized_save_paths().lock() { set.insert(real_key(path), SaveAuthorization { identity, revision }); }
+    // Legacy desktop saves keep their existing I/O cost and hard-link/large-file
+    // semantics. Mobile Save As may need a new byte proof after an ordinary save;
+    // only a bounded observation matching both trusted legacy fields can add it.
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    let raw_fingerprint = match crate::document_operations::observe(path, crate::document_operations::MAX_CAPTURE_BYTES) {
+        Ok(crate::document_operations::Observation::Regular(file)) if file.fingerprint().identity == identity
+            && document_revision(&crate::text_encoding::detect_and_decode(file.bytes()).0) == revision => Some(file.fingerprint().clone()),
+        _ => None,
+    };
+    #[cfg(not(any(target_os = "ios", target_os = "android", test)))]
+    let raw_fingerprint = None;
+    remember_authorized_save_binding(path, identity, revision, raw_fingerprint);
+}
+
+fn remember_authorized_save_binding(path: &Path, identity: crate::document_operations::FileIdentity, revision: String,
+    raw_fingerprint: Option<crate::document_operations::FileFingerprint>) {
+    let raw_fingerprint = raw_fingerprint.filter(|fingerprint| fingerprint.identity == identity);
+    if let Ok(mut set) = authorized_save_paths().lock() { set.insert(real_key(path), SaveAuthorization { identity, revision, raw_fingerprint }); }
 }
 
 pub(crate) fn forget_authorized_save(path: &Path) {
@@ -2256,15 +2279,22 @@ fn read_document(app: &Arc<App>, req: &Request, raw: &str, path: &Path) -> ApiRe
         if value.get("revision").and_then(Value::as_str) != Some(actual_revision.as_str()) {
             return Err(ApiError::new(409, "document_operation_revision_changed"));
         }
+        let mut raw_fingerprint = None;
         if let Ok(crate::document_operations::Observation::Regular(file)) =
             crate::document_operations::observe(path, crate::document_operations::MAX_CAPTURE_BYTES) {
             if file.fingerprint().identity != identity { return Err(ApiError::new(409, "document_operation_identity_changed")); }
+            let (observed_text, observed_encoding) = crate::text_encoding::detect_and_decode(file.bytes());
+            if document_revision(&observed_text) != actual_revision
+                || value.get("encoding").and_then(Value::as_str).is_some_and(|encoding| encoding != observed_encoding) {
+                return Err(ApiError::new(409, "document_operation_revision_changed"));
+            }
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("disk_revision".into(), json!(file.fingerprint().revision.as_str()));
                 obj.insert("identity".into(), json!(file.fingerprint().identity.as_str()));
             }
+            raw_fingerprint = Some(file.fingerprint().clone());
         }
-        remember_authorized_save_verified(path, identity, actual_revision);
+        remember_authorized_save_binding(path, identity, actual_revision, raw_fingerprint);
     }
     if !meta_only {
         let display = app.paths.display_path(path);
@@ -2888,7 +2918,7 @@ fn save_provider_document_using(
     provider_cleanup_note(&mut status, &cleanup);
     if status["ok"] != true || status["saved"] != true { return provider_status_response(status); }
     // Use the identity observed after atomic replacement, never the old inode.
-    remember_authorized_save_verified(&path, after.fingerprint().identity.clone(), document_revision(plan.saved_source()));
+    remember_authorized_save_binding(&path, after.fingerprint().identity.clone(), document_revision(plan.saved_source()), Some(after.fingerprint().clone()));
     status["path"] = json!(path.to_string_lossy());
     status["mtime"] = json!(mtime);
     status["backup"] = Value::Null;

@@ -38,7 +38,7 @@ const tick = () => new Promise(setImmediate);
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
 function environment({ ios = true, mobile = true, native = true, nativeSave, save, status, resume, language,
-  realRecovery = false, reviewEditError, historyRecord, nativeRefresh } = {}) {
+  realRecovery = false, reviewEditError, historyRecord, nativeRefresh, copyChoice = 'markdown' } = {}) {
   const area = { value: '', selectionStart: 0, selectionEnd: 0 };
   const nodes = new Map([['edit-area', area]]), listeners = new Map();
   const element = (tag = '') => ({ events: new Map(), dataset: {}, setAttribute() {},
@@ -46,7 +46,7 @@ function environment({ ios = true, mobile = true, native = true, nativeSave, sav
     appendChild(node) { nodes.set(node.id, node); }, insertBefore(node) { nodes.set(node.id, node); },
     click() { if (tag === 'a') downloads++; } });
   nodes.set('edit-wrap', element()); nodes.set('statusbar', element());
-  const calls = [], toasts = [], checkpoints = [], copies = [], timers = [], accessCalls = [], counts = new Map(), heads = new Map(), operations = new Map();
+  const calls = [], toasts = [], checkpoints = [], copies = [], copyChoices = [], timers = [], accessCalls = [], counts = new Map(), heads = new Map(), operations = new Map();
   const state = { tabs: [], activeTabId: '', editing: true, file: '', original: '', fixed: '', encoding: 'utf-8' };
   const history = new Map();
   let failScope = false, flushAllowed = true, copied = 0, downloads = 0, confirms = 0, historySerial = 0;
@@ -96,6 +96,13 @@ function environment({ ios = true, mobile = true, native = true, nativeSave, sav
     showToast: (...args) => toasts.push(args),
     async renderActiveTab() { activate(getActiveTab()); },
     async confirmAction() { confirms++; return true; },
+    async askChoice(title, description, choices) {
+      // These existing scenarios exercise the retained single-file copy.
+      // Choose it explicitly through the production mobile format boundary.
+      assert.deepEqual(Array.from(choices, choice => choice.id), ['markdown', 'zip', 'cancel']);
+      copyChoices.push(structuredClone({ title, description, choices }));
+      return copyChoice;
+    },
     i18n: { currentLang: 'zh-CN', t: key => key },
     addEventListener() {}, dispatchEvent() {},
     READMD_MOBILE: mobile,
@@ -196,7 +203,7 @@ function environment({ ios = true, mobile = true, native = true, nativeSave, sav
     else { context.ReadMDReview.mount(null, tab, lf(content)); await context.ReadMDReview.ensure(tab); }
     return tab;
   }
-  return { context, state, area, nodes, calls, toasts, checkpoints, copies, counts, heads, operations, history, receipt, add, activate, accessCalls,
+  return { context, state, area, nodes, calls, toasts, checkpoints, copies, copyChoices, counts, heads, operations, history, receipt, add, activate, accessCalls,
     failScope: value => { failScope = value; }, allowFlush: value => { flushAllowed = value; },
     copied: () => copied, downloads: () => downloads, confirms: () => confirms,
     saves: () => calls.filter(call => call.route === '/api/save'), queries: () => calls.filter(call => call.body?.action?.startsWith('provider_save_')),
@@ -423,6 +430,21 @@ test('failed scope acquisition or draft retention prevents every original write'
     assert.equal(f.context.ReadMDReview.providerSave(tab), null); assert.equal(tab.isDirty, true);
     assert.equal(f.counts.get(tab.path), 1);
   }
+});
+
+test('canceling the mobile format choice preserves the original, pending review and draft without opening a picker', async () => {
+  const f = environment({ copyChoice: 'cancel' }), tab = await f.add();
+  const before = structuredClone({ original: tab.original, content: tab.content, path: tab.path, dirty: tab.isDirty,
+    review: f.context.ReadMDReview.snapshot(tab) });
+  const accessCount = f.accessCalls.length, requestCount = f.calls.length;
+  assert.equal(await f.context.saveAsSnapshot(f.context.documentSaveSnapshot()), false);
+  assert.equal(f.copyChoices.length, 1);
+  assert.deepEqual(f.copyChoices[0].choices.map(choice => choice.id), ['markdown', 'zip', 'cancel']);
+  assert.equal(f.copied(), 0); assert.equal(f.saves().length, 0); assert.equal(f.downloads(), 0);
+  assert.equal(f.calls.length, requestCount, 'canceling the choice does not encode or persist a different copy');
+  assert.equal(f.accessCalls.length, accessCount, 'canceling the choice acquires no original scope');
+  assert.deepEqual(structuredClone({ original: tab.original, content: tab.content, path: tab.path, dirty: tab.isDirty,
+    review: f.context.ReadMDReview.snapshot(tab) }), before);
 });
 
 test('native Save As exports a retained unknown draft without retargeting or claiming original save', async () => {

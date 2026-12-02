@@ -37,7 +37,11 @@ bash packages/mobile/android/build-debug.sh
 
 缺失/损坏登记、旧版未登记文件、对象或内容改变、桥不可用一律显示“来源未确认”，不会静默称为原件。普通原子保存也可能使对象身份变化；本轮只重新核验并明确降为未确认，不扩张保存授权或自动续认。登记损坏拒绝新登记且保留原有字节；登记写入/回读失败不会删除已经完成的导入副本，也不会返回成功路径，提示导入数据仍保留。未完成的导入仍按原有规则清理。应用内保存及系统另存流程不因来源未知而清除用户数据。
 
-共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥导出内容副本或已生成的 HTML/PDF/EPUB 产物，不重定向当前标签或清除其脏状态、恢复草稿和待审内容。存在暂存资源时前端明确失败并保留原草稿与资源；原生还会对已封存的 Markdown/TXT 快照运行同一资源解析器，存在相对图片时在打开保存选择器前拒绝裸正文导出，说明改用 HTML/PDF，避免暗示图片已随 Markdown 导出。此临时限制不拦截无相对图片的文档或 HTML/PDF/EPUB 产物，后续仍需实现文档和图片一起导出。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
+共享页面的“另存为”通过 `window.ReadMDNativeSaveDocument(blob, suggestedName)` 打开 `ACTION_CREATE_DOCUMENT` 系统保存选择器。此桥导出内容副本或已生成的 HTML/PDF/EPUB/ZIP 产物，不重定向当前标签，不清除脏状态、恢复草稿或待审内容，也不会执行审阅同意。普通 Markdown/TXT 单文件仍不能携带相对图片：原生对已封存正文运行资源解析器，发现相对图片时在打开选择器前拒绝裸正文导出，可改选 Markdown 图片包 ZIP 或适用的 HTML/PDF。用户取消返回 `{canceled:true}`；只有输出流关闭并重新打开所选 URI，逐块核对字节数和 SHA-256 均一致后，才返回 `{saved:true, exportedCopy:true}`。无法回读的 provider 和验证失败会拒绝 Promise，提示用户检查所选位置；宿主不会删除所选 URI。
+
+本轮 Markdown 图片包 ZIP 将冻结的正文与**已有授权范围内、磁盘上已存在的本地相对图片副本**一起打包，保持相对引用布局。文档必须已有路径，且打开授权和文件身份可核实；只有网页传入路径或路径前缀不能取得读取授权。正文与图片合计及最终 ZIP 均受 32 MiB 上限约束，单图最多 8 MiB、最多 64 张。暂存资源、远程图片引用、缺失或变化的资源、缺失或不明授权均明确拒绝，保留原件、草稿与资源；不会下载网络图片或自动处理待审内容。ZIP 以 `application/zip` 交给现有原生另存桥，仅转交封存字节，不打开或解压归档。
+
+图片包副本不代表通用资源导出已经完成，也不扩大图片解码支持。目录导入中的 WebP 仍仅支持已验证的受限无损静态/动画子集；有损 VP8、独立 ALPH、复杂变换元图或 meta-Huffman 仍拒绝。图片包和另存桥已有宿主回归及目标编译检查，但真实 SAF 提供方、系统保存面板和实机流程尚未验收，不能由这些检查外推运行成功。
 
 移动 EPUB 导出使用现有冻结快照和本进程 EPUB writer，返回副本产物，不调用桌面对话框。待审内容须先由用户在审阅中处理；缺少受管字体、图片或图表资源时明确失败，不生成缺资源的“成功”文件。前端验证冻结 ID、`application/epub+zip`、大小、SHA-256 和 OCF 基础标记，原生仍只负责受限分块及封存摘要回读，不在主线程解压 EPUB。产物验证与两端 host 回归步骤见 [移动 EPUB 检查说明](../ios/test/README-mobile-epub.md)。host 检查不代表系统 picker 或真实提供方验收已完成。
 
@@ -59,6 +63,6 @@ bash packages/mobile/android/verify-host.sh
 
 已使用 API 35 工具链离线构建 ARM64 调试包，并在独立 Android 模拟器验证启动、中文 Markdown 副本导入、编辑、撤销、重做、保存、最近文件重开和重启恢复。测试期间原始文件保持不变；该结果不代表真实设备或原文件写回已通过。
 
-后续仍需原文件的 SAF 安全写回（含外部修改冲突）、带资源导出/系统分享集成、另存桥的 Android 运行验收、进程终止后文件交接和 Android 实机验收。当前没有向正式发布矩阵增加 Android 支持声明。
+后续仍需原文件的 SAF 安全写回（含外部修改冲突）、更广资源范围的导出与系统分享集成、Markdown 图片包和另存桥的真实 SAF/系统保存面板运行验收、进程终止后文件交接和 Android 实机验收。现有本地相对图片 ZIP 副本不等于整个资源导出完成，当前没有向正式发布矩阵增加 Android 支持声明。
 
 参考：[Android 文件访问](https://developer.android.com/training/data-storage/shared/documents-files)、[WebView 主 frame 消息](https://developer.android.com/reference/android/webkit/WebView#postWebMessage(android.webkit.WebMessage,%20android.net.Uri))、[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient)、[AAPT2](https://developer.android.com/tools/aapt2)、[d8](https://developer.android.com/tools/d8)、[NDK 的其他构建系统](https://developer.android.com/ndk/guides/other_build_systems)。
