@@ -348,7 +348,11 @@ impl Builder {
         let id=self.deck.media.len();self.deck.media.push(Media{bytes,extension,width:image.width() as f64,height:image.height() as f64,svg});Ok(id)
     }
     fn image(&mut self,src:&str,alt:&str) -> Result<()> {
-        let (bytes,extension)=crate::mdexport::publication_image(&self.base,src,&mut self.deck.warnings)?.ok_or("export_snapshot_resource_missing")?;
+        #[cfg(feature="mobile-ffi")]
+        let resolved=crate::mdexport::pptx_publication_image(&self.base,src,&mut self.deck.warnings)?;
+        #[cfg(not(feature="mobile-ffi"))]
+        let resolved=crate::mdexport::publication_image(&self.base,src,&mut self.deck.warnings)?;
+        let (bytes,extension)=resolved.ok_or("export_snapshot_resource_missing")?;
         let media=self.add_media(bytes,extension)?;self.image_id(media,alt)
     }
     fn image_id(&mut self,media:usize,alt:&str) -> Result<()> {
@@ -637,29 +641,71 @@ mod notes_tests;
 mod mobile_media_tests {
     use super::*;
 
+    fn constant_webp() -> &'static [u8] {
+        // The existing import test's constant VP8L fixture: 3x2 RGBA
+        // [11,22,33,111], no transforms/cache/meta-Huffman or pixel bits.
+        b"RIFF\x1a\0\0\0WEBPVP8L\x0d\0\0\0\x2f\x02\x40\0\x10\xa8\x45\x17\x1a\xd2\xb7\x06\0\0"
+    }
+
+    #[test]
+    fn mobile_local_lossless_webp_exports_real_png_pixels_without_changing_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let base = root.to_str().unwrap();
+        let image_path = root.join("图 space.WEBP");
+        let bytes = constant_webp();
+        std::fs::write(&image_path, bytes).unwrap();
+        let reference = "图%20space.WEBP";
+        let (resolved, extension) = crate::mdexport::pptx_publication_image(base, reference, &mut Vec::new()).unwrap().unwrap();
+        assert_eq!(resolved, bytes);
+        assert_eq!(extension, "webp");
+        // Typst and all existing consumers retain their original MIME gate.
+        assert_eq!(crate::mdexport::publication_image(base, reference, &mut Vec::new()).unwrap_err(), "typst_invalid_content");
+        let source = format!("# Local WebP\n\n![Image]({reference})\n");
+        let source_path = root.join("source.md");
+        std::fs::write(&source_path, source.as_bytes()).unwrap();
+        let projected = preview(&source, base, "Local WebP", &json!({})).unwrap();
+        assert_eq!(projected["ok"], true);
+        assert!(projected["html"].as_str().unwrap().contains("data:image/png;base64,"));
+        let target = root.join("local.pptx");
+        assert!(export(&source, base, target.to_str().unwrap(), &json!({}), "Local WebP").unwrap().ok);
+        let entries = crate::convert::parse_zip_entries(&std::fs::read(&target).unwrap()).unwrap();
+        let png = entries.iter().find(|(path, _)| path == "ppt/media/image0.png").unwrap();
+        let decoded = image::load_from_memory_with_format(&png.1, image::ImageFormat::Png).unwrap().into_rgba8();
+        assert_eq!(decoded.dimensions(), (3, 2));
+        assert!(decoded.pixels().all(|pixel| pixel.0 == [11, 22, 33, 111]));
+        assert_eq!(std::fs::read(image_path).unwrap(), bytes);
+        assert_eq!(std::fs::read(source_path).unwrap(), source.as_bytes());
+    }
+
     #[test]
     fn mobile_image_policy_blocks_both_pptx_preview_and_export_without_touching_target() {
         let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let base = root.to_str().unwrap();
         // A tiny, incomplete 1x1 VP8 keyframe, never a malicious/OOM fixture.
         // The shared policy must reject this lossy variant before any decoder.
         let bytes = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\0\0\x9d\x01\x2a\x01\0\x01\0";
-        // Local .webp is absent from the legacy publication MIME table. Use
-        // its existing inline WebP path, and prove that resolution reaches
-        // add_media unchanged rather than failing at an earlier MIME gate.
+        let image_path = root.join("blocked.WEBP");
+        std::fs::write(&image_path, bytes).unwrap();
         let uri = format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
-        let source = format!("# Slide\n\n![Image]({uri})\n");
-        let source_path = directory.path().join("source.md");
-        std::fs::write(&source_path, source.as_bytes()).unwrap();
-        let base = directory.path().to_str().unwrap();
-        let (resolved, extension) = crate::mdexport::publication_image(base, &uri, &mut Vec::new()).unwrap().expect("inline WebP must reach the mobile image policy");
-        assert_eq!(extension, "webp");
-        assert_eq!(resolved, bytes);
-        assert_eq!(preview(&source, base, "Slide", &json!({})).unwrap_err(), "directory_import_unsupported_image");
-        let target = directory.path().join("existing.pptx");
-        std::fs::write(&target, b"existing target bytes").unwrap();
-        assert_eq!(export(&source, base, target.to_str().unwrap(), &json!({}), "Slide").unwrap_err(), "directory_import_unsupported_image");
-        assert_eq!(std::fs::read(&target).unwrap(), b"existing target bytes");
-        assert_eq!(std::fs::read(&source_path).unwrap(), source.as_bytes());
+        for reference in [&*uri, "blocked.WEBP"] {
+            // Both local and inline resolution must reach the same gate with
+            // unchanged bytes, rather than failing at an earlier MIME gate.
+            let (resolved, extension) = crate::mdexport::pptx_publication_image(base, reference, &mut Vec::new()).unwrap().unwrap();
+            assert_eq!(extension, "webp");
+            assert_eq!(resolved, bytes);
+            let source = format!("# Slide\n\n![Image]({reference})\n");
+            let source_path = root.join("source.md");
+            std::fs::write(&source_path, source.as_bytes()).unwrap();
+            assert_eq!(preview(&source, base, "Slide", &json!({})).unwrap_err(), "directory_import_unsupported_image");
+            let target = root.join("existing.pptx");
+            std::fs::write(&target, b"existing target bytes").unwrap();
+            assert_eq!(export(&source, base, target.to_str().unwrap(), &json!({}), "Slide").unwrap_err(), "directory_import_unsupported_image");
+            assert_eq!(std::fs::read(&target).unwrap(), b"existing target bytes");
+            assert_eq!(std::fs::read(&source_path).unwrap(), source.as_bytes());
+            assert_eq!(std::fs::read(&image_path).unwrap(), bytes);
+        }
     }
 
     #[test]
@@ -681,5 +727,27 @@ mod mobile_media_tests {
             assert_eq!(crate::mobile_ffi::check_publication_image("image.png", b"unused"), Err("cancelled"));
         });
         assert_eq!(crate::mobile_ffi::check_publication_image("image.png", &vec![0; 8 * 1024 * 1024 + 1]), Err("export_snapshot_budget"));
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let base = root.to_str().unwrap();
+        let image_path = root.join("local.webp");
+        std::fs::write(&image_path, constant_webp()).unwrap();
+        let target = root.join("existing.pptx");
+        std::fs::write(&target, b"existing target bytes").unwrap();
+        let source = "# Image\n\n![Image](local.webp)\n";
+        crate::speech::with_cancel(std::sync::Arc::new(|| true), || {
+            assert_eq!(preview(source, base, "Image", &json!({})).unwrap_err(), "cancelled");
+            assert_eq!(export(source, base, target.to_str().unwrap(), &json!({}), "Image").unwrap_err(), "cancelled");
+            assert_eq!(crate::mdexport::pptx_publication_image(base, "local.webp", &mut Vec::new()).unwrap_err(), "cancelled");
+        });
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing target bytes");
+        assert_eq!(std::fs::read(&image_path).unwrap(), constant_webp());
+        let oversized = root.join("large.webp");
+        std::fs::File::create(&oversized).unwrap().set_len(8 * 1024 * 1024 + 1).unwrap();
+        let source = "# Image\n\n![Image](large.webp)\n";
+        assert_eq!(preview(source, base, "Image", &json!({})).unwrap_err(), "export_snapshot_budget");
+        assert_eq!(export(source, base, target.to_str().unwrap(), &json!({}), "Image").unwrap_err(), "export_snapshot_budget");
+        assert_eq!(std::fs::read(target).unwrap(), b"existing target bytes");
+        assert_eq!(std::fs::metadata(oversized).unwrap().len(), 8 * 1024 * 1024 + 1);
     }
 }

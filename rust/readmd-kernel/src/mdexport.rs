@@ -1796,8 +1796,31 @@ pub fn epub_build_bytes(
 /// engine receives only these bytes, never the user's source directory.
 pub(crate) fn publication_image(base:&str,src:&str,warnings:&mut Vec<String>)->Result<Option<(Vec<u8>,String)>,String>{
     let Some(resolved)=HtmlImageResolver::new(base).resolve(src,warnings)else{return Ok(None)};
+    publication_image_bytes(resolved,false)
+}
+
+/// Only mobile PPTX opts into local WebP. Keep the legacy MIME table and all
+/// other consumers unchanged; the caller's add_media validates these exact
+/// bytes with the shared mobile policy before any rasterization or decoding.
+#[cfg(feature="mobile-ffi")]
+pub(crate) fn pptx_publication_image(base:&str,src:&str,warnings:&mut Vec<String>)->Result<Option<(Vec<u8>,String)>,String>{
+    crate::publication_budget::check()?;
+    let Some(resolved)=HtmlImageResolver::new(base).resolve(src,warnings)else{return Ok(None)};
+    let image=publication_image_bytes(resolved,true)?;
+    crate::publication_budget::check()?;
+    Ok(image)
+}
+
+fn publication_image_bytes(resolved:Resolved,pptx_local_webp:bool)->Result<Option<(Vec<u8>,String)>,String>{
     let (bytes,mime)=match resolved{
         Resolved::Inline{mime,data}=>(data,mime),
+        Resolved::File(path) if pptx_local_webp&&path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("webp"))=>{
+            // Reuse the snapshot's anchored, no-follow, bounded reader. One
+            // owned byte vector is passed through validation and then decoded;
+            // never validate a path and reopen it for the decoder.
+            let bytes=crate::export_snapshot::read_absolute(&path,8*1024*1024).map_err(str::to_string)?;
+            (bytes,"image/webp".into())
+        },
         Resolved::File(path)=>{
             if fs::metadata(&path).map_err(|_|"typst_invalid_content")?.len()>32*1024*1024{return Err("typst_output_limit".into());}
             let mime=mime_image_of(&path).unwrap_or("").to_string();(fs::read(&path).map_err(|_|"typst_invalid_content")?,mime)
