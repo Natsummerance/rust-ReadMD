@@ -287,23 +287,89 @@ fn a_legacy_direct_save_cannot_move_visible_images_without_the_resource_writer()
 }
 
 #[test]
-fn version_five_and_six_review_stores_migrate_atomically_before_history_projections() {
-    for old_version in [5,6] {
+fn version_five_six_and_seven_review_stores_migrate_before_new_history_or_provider_writes() {
+    for old_version in [5,6,7] {
+    let legacy = legacy_review_store(old_version);
+    let app = runtime(legacy.root.path());
+    let current = app.review.handle(&json!({"action":"read","document_id":legacy.expected["document_id"]})).unwrap();
+    assert_eq!(current, legacy.expected, "migration must retain the complete pending review and undo state");
+    assert_eq!(current["changes"][0]["original"], "原文");
+    assert_eq!(current["changes"][0]["decision"], "pending");
+    let db = rusqlite::Connection::open(&legacy.database).unwrap();
+    let version:i64=db.pragma_query_value(None,"user_version",|row|row.get(0)).unwrap();
+    assert_eq!(version,crate::review_store::SCHEMA_VERSION);
+    assert!(version>old_version,"every known old writer must refuse the new history/provider format");
+    db.prepare("SELECT operation_id,document_id,state,payload,source_bytes,target_bytes,reserved_bytes FROM review_provider_saves LIMIT 0").unwrap();
+    let columns = db.prepare("PRAGMA index_info(review_provider_document)").unwrap()
+        .query_map([],|row|row.get::<_,String>(2)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+    assert_eq!(columns,vec!["document_id","state"],"the newly required lookup index must be installed");
+    assert_eq!(legacy_review_rows(&db),legacy.rows,"migration must not rewrite existing payloads, receipts or retained text");
+    assert_eq!(std::fs::read(&legacy.original).unwrap(),legacy.original_bytes);
+    }
+}
+
+type LegacyReviewRows = Vec<(&'static str,Vec<Vec<Option<String>>>)>;
+struct LegacyReviewStore {
+    root: tempfile::TempDir,
+    database: PathBuf,
+    original: PathBuf,
+    original_bytes: Vec<u8>,
+    expected: Value,
+    rows: LegacyReviewRows,
+}
+fn legacy_review_rows(db:&rusqlite::Connection)->LegacyReviewRows {
+    [("documents","SELECT id,path,pending_path,payload FROM review_documents ORDER BY id"),
+        ("events","SELECT document_id,CAST(event_id AS TEXT),kind,payload FROM review_events ORDER BY document_id,event_id"),
+        ("receipts","SELECT document_id,call_id,fingerprint,payload FROM review_receipts ORDER BY document_id,call_id"),
+        ("texts","SELECT hash,payload FROM review_texts ORDER BY hash")].into_iter().map(|(name,sql)|{
+        let mut statement=db.prepare(sql).unwrap();let columns=statement.column_count();
+        let rows=statement.query_map([],|row|(0..columns).map(|index|row.get::<_,Option<String>>(index)).collect::<rusqlite::Result<Vec<_>>>())
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        (name,rows)
+    }).collect()
+}
+fn assert_provider_schema_absent(db:&rusqlite::Connection) {
+    let count:i64=db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('review_provider_saves','review_provider_document')",[],|row|row.get(0)).unwrap();
+    assert_eq!(count,0,"legacy stores and failed upgrades must not retain partial provider schema");
+}
+fn legacy_review_store(old_version:i64)->LegacyReviewStore {
     let root = tempfile::tempdir().unwrap(); let app = runtime(root.path());
     let raw = "原文。\n"; let (file, _) = input(root.path(), raw);
     let first = open(&app, &file);
     let proposed = mutate(&app, &first, "propose", json!({"origin":"ai","edits":[at(raw,"原文",0,"待审正文")]}));
+    let expected=app.review.handle(&json!({"action":"read","document_id":first["document_id"]})).unwrap();
+    assert_eq!(expected["content"],proposed["content"]);
+    let original_bytes=std::fs::read(&file).unwrap();
     let db_path = root.path().join("profile/review.sqlite3"); drop(app);
-    // The fixture has no new optional fields or SQL shape differences. Set
-    // the old semantic version, independently of current connection creation.
-    let db = rusqlite::Connection::open(&db_path).unwrap(); db.pragma_update(None,"user_version",old_version).unwrap(); drop(db);
-    let app = runtime(root.path());
-    let current = app.review.handle(&json!({"action":"read","document_id":first["document_id"]})).unwrap();
-    assert_eq!(current["content"], proposed["content"]); assert_eq!(current["changes"][0]["original"], "原文");
-    assert_eq!(current["changes"][0]["decision"], "pending");
-    let db = rusqlite::Connection::open(&db_path).unwrap();
-    let version:i64=db.pragma_query_value(None,"user_version",|row|row.get(0)).unwrap();
-    assert_eq!(version,7); assert!(version>old_version,"old writers must refuse the new history semantics");
+    let mut db=rusqlite::Connection::open(&db_path).unwrap();let rows=legacy_review_rows(&db);
+    // Versions 5/6 differ semantically from 7, while all three predate the v8
+    // provider journal. Remove its actual DDL, not just the user_version marker.
+    let downgrade=db.transaction().unwrap();
+    downgrade.execute_batch("DROP INDEX review_provider_document; DROP TABLE review_provider_saves").unwrap();
+    downgrade.pragma_update(None,"user_version",old_version).unwrap();downgrade.commit().unwrap();
+    assert_provider_schema_absent(&db);assert_eq!(legacy_review_rows(&db),rows);drop(db);
+    LegacyReviewStore {root,database:db_path,original:file,original_bytes,expected,rows}
+}
+
+#[test]
+fn legacy_review_migration_shape_failure_rolls_back_provider_ddl_and_preserves_pending_data() {
+    for old_version in [5,6,7] {
+    let legacy=legacy_review_store(old_version);
+    let db=rusqlite::Connection::open(&legacy.database).unwrap();
+    db.execute_batch("DROP INDEX review_refactor_operation; DROP TABLE review_refactor_paths;
+        CREATE TABLE review_refactor_paths(sentinel TEXT); INSERT INTO review_refactor_paths VALUES('retained')").unwrap();
+    drop(db);
+    let app=runtime(legacy.root.path());
+    let failure=app.review.handle(&json!({"action":"read","document_id":legacy.expected["document_id"]})).unwrap_err();
+    assert_eq!(failure,"review_persistence_failed");
+    let db=rusqlite::Connection::open(&legacy.database).unwrap();
+    assert_eq!(db.pragma_query_value(None,"user_version",|row|row.get::<_,i64>(0)).unwrap(),old_version);
+    // v8 creates its table/index before validating this older malformed shape.
+    // Both creations must roll back along with the unadvanced version marker.
+    assert_provider_schema_absent(&db);
+    assert_eq!(db.query_row("SELECT sentinel FROM review_refactor_paths",[],|row|row.get::<_,String>(0)).unwrap(),"retained");
+    assert_eq!(legacy_review_rows(&db),legacy.rows);
+    assert_eq!(std::fs::read(&legacy.original).unwrap(),legacy.original_bytes);
     }
 }
 
