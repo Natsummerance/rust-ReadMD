@@ -49,6 +49,11 @@ const CODES: &[&str] = &[
 ];
 
 pub fn error_body(error: &str) -> Value {
+    // Preview validators return fixed public codes. Keep the legacy error
+    // field while providing the machine-readable rejection used by new callers.
+    if matches!(error,"pdf_invalid"|"preview_too_large"|"invalid_page_range"){
+        return serde_json::json!({"ok":false,"error_code":error,"error":error});
+    }
     if error == "preview_expired" {
         return serde_json::json!({"ok":false,"error_code":"preview_expired"});
     }

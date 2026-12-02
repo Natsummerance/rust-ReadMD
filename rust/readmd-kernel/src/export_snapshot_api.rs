@@ -71,11 +71,17 @@ fn identifier(body:&Value)->ApiResult<&str>{body["snapshot_id"].as_str().filter(
 // Native copy bridges accept at most 32 MiB. This action produces bytes only:
 // no destination authority, output journal, review acceptance or reconciliation.
 const MAX_COPY_ARTIFACT_BYTES:usize=32*1024*1024;
+#[cfg(test)]
+const MAX_COPY_PDF_PAGE_NODES:usize=crate::export_preview::pdf_pages::MAX_NODES;
+#[cfg(test)]
+const MAX_COPY_PDF_PAGES:usize=crate::export_preview::pdf_pages::MAX_PAGES;
+#[cfg(test)]
+const MAX_COPY_PDF_PAGE_DEPTH:usize=crate::export_preview::pdf_pages::MAX_DEPTH;
 fn artifact(app:&Arc<App>,body:&Value)->ApiResult<Value>{
-    artifact_with_renderer(app,body,render_html_artifact)
+    artifact_with_renderer(app,body,render_copy_artifact)
 }
 fn artifact_with_renderer(app:&Arc<App>,body:&Value,
-    render:impl FnOnce(&Arc<App>,&crate::export_snapshot::Frozen,&Path)->Result<crate::mdexport::ExportResult,String>)->ApiResult<Value>{
+    render:impl FnOnce(&Arc<App>,&crate::export_snapshot::Frozen,&Path,Option<&crate::export_preview::Artifact>)->Result<crate::mdexport::ExportResult,String>)->ApiResult<Value>{
     if body.as_object().is_none_or(|object|object.keys().any(|key|!["action","snapshot_id","task_id"].contains(&key.as_str()))){
         return Err(error("export_snapshot_invalid_request"));
     }
@@ -87,7 +93,8 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
     let guard=crate::cancel::register(&task).ok_or_else(||error("export_snapshot_invalid_request"))?;
     let outcome=crate::speech::with_cancel(guard.checker(),||{
         let meta=authorized_snapshot(app,id)?;
-        if meta["format"]!="html"{return Err(error("unsupported_format"));}
+        let format=meta["format"].as_str().unwrap_or("");
+        if !matches!(format,"html"|"pdf"){return Err(error("unsupported_format"));}
         if meta["state"]!="prepared"||meta["discarded"]==true{return Err(error("export_snapshot_unavailable"));}
         if meta["pending_count"].as_u64()!=Some(0){return Err(error("export_snapshot_consent_required"));}
         if meta["figures_complete"]!=true{return Err(error("diagram_client_renderer_required"));}
@@ -98,28 +105,44 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
         store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
         // The legacy writer reports missing/invalid UTF-8 runtimes as warnings.
         // A transferable artifact must never advertise a blank offline reader.
-        for relative in ["marked.min.js","mathjax/tex-svg.js"]{
-            let bytes=crate::export_snapshot::read_absolute(&frozen.assets_dir.join(relative),16*1024*1024).map_err(error)?;
-            if bytes.is_empty()||std::str::from_utf8(&bytes).is_err(){return Err(error("export_snapshot_resource_changed"));}
+        if format=="html"{
+            for relative in ["marked.min.js","mathjax/tex-svg.js"]{
+                let bytes=crate::export_snapshot::read_absolute(&frozen.assets_dir.join(relative),16*1024*1024).map_err(error)?;
+                if bytes.is_empty()||std::str::from_utf8(&bytes).is_err(){return Err(error("export_snapshot_resource_changed"));}
+            }
         }
         if crate::speech::cancelled(){return Err(error("cancelled"));}
+        // Pin the generation-time proof with the exact artifact for the entire
+        // response. Eviction or another concurrent producer cannot rebind it.
+        let pdf=if format=="pdf"{
+            Some(crate::export_preview::prepare_snapshot(&frozen,&app.paths.data_dir).map_err(|message|artifact_render_error(&message))?)
+        }else{None};
         let work=tempfile::Builder::new().prefix("export-artifact-").tempdir_in(&app.paths.data_dir)
             .map_err(|_|error("export_snapshot_persistence_failed"))?;
-        let output=work.path().join("document.html");
-        let rendered=match render(app,&frozen,&output){
+        let output=work.path().join(format!("document.{format}"));
+        let rendered=match render(app,&frozen,&output,pdf.as_deref()){
             Ok(result)if result.canceled==Some(true)=>return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"})),
             Ok(result)if result.ok=>result,
             Ok(_)=>return Err(error("export_snapshot_render_failed")),
             Err(message)=>{
-                let code=crate::latex_compile::error_body(&message)["error_code"].as_str().unwrap_or("export_snapshot_render_failed").to_string();
-                if code=="cancelled"{return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
-                return Err(ApiError::new(422,code));
+                let failure=artifact_render_error(&message);
+                if failure.code=="cancelled"{return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
+                return Err(failure);
             },
         };
         let bytes=crate::export_snapshot::read_absolute(&output,MAX_COPY_ARTIFACT_BYTES).map_err(error)?;
-        if bytes.is_empty()||!bytes.starts_with(b"<!DOCTYPE html>")||std::str::from_utf8(&bytes).is_err(){
-            return Err(error("export_snapshot_render_failed"));
-        }
+        let pages=if format=="pdf"{
+            pdf.as_ref().ok_or_else(||error("export_snapshot_output_unverified"))?
+                .verify_generated_pdf_bytes(&bytes,MAX_COPY_ARTIFACT_BYTES).map_err(error)?;
+            if !bytes.starts_with(b"%PDF-"){return Err(error("export_snapshot_render_failed"));}
+            let document=lopdf::Document::load_mem(&bytes).map_err(|_|error("export_snapshot_render_failed"))?;
+            Some(copy_pdf_page_count(&document)?)
+        }else{
+            if bytes.is_empty()||!bytes.starts_with(b"<!DOCTYPE html>")||std::str::from_utf8(&bytes).is_err(){
+                return Err(error("export_snapshot_render_failed"));
+            }
+            None
+        };
         let mut warnings=Vec::new();
         for warning in rendered.warns.unwrap_or_default(){
             let item=crate::api_codes::warn_item(&warning);
@@ -142,13 +165,51 @@ fn artifact_with_renderer(app:&Arc<App>,body:&Value,
         // A newer live proposal is neither exported nor accepted. Only this
         // frozen snapshot's pending set controls copy eligibility.
         use base64::Engine;
-        Ok(json!({"ok":true,"snapshot_id":id,"format":"html","mime":"text/html;charset=utf-8",
+        let mut response=json!({"ok":true,"snapshot_id":id,"format":format,
+            "mime":if format=="pdf"{"application/pdf"}else{"text/html;charset=utf-8"},
             "encoding":"base64","size":bytes.len(),"sha256":hash(&bytes),
             "bytes_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
-            "exported_copy":true,"artifact_only":true,"warn_items":warnings}))
+            "exported_copy":true,"artifact_only":true,"warn_items":warnings});
+        if let Some(pages)=pages{response["pages"]=json!(pages);response["mode"]=json!("artifact");}
+        Ok(response)
     });
     if guard.is_cancelled(){return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"}));}
     outcome
+}
+fn artifact_render_error(message:&str)->ApiError{
+    if message=="export_snapshot_budget"{return error("export_snapshot_budget");}
+    if message=="export_snapshot_output_unverified"{return error("export_snapshot_output_unverified");}
+    let body=crate::latex_compile::error_body(message);
+    ApiError::new(422,body["error_code"].as_str().unwrap_or("export_snapshot_render_failed"))
+}
+fn copy_pdf_page_count(document:&lopdf::Document)->ApiResult<usize>{
+    use crate::export_preview::pdf_pages::{self,CountPolicy,Error};
+    pdf_pages::inspect(document,CountPolicy::Ignore,&||{
+        if crate::speech::cancelled(){Err("cancelled".into())}else{Ok(())}
+    }).map(|pages|pages.len()).map_err(|failure|match failure{
+        Error::Budget=>error("export_snapshot_budget"),Error::Interrupted(code)=>ApiError::new(422,code),
+        _=>error("export_snapshot_render_failed"),
+    })
+}
+fn render_copy_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path,
+    pdf:Option<&crate::export_preview::Artifact>)->Result<crate::mdexport::ExportResult,String>{
+    if frozen.format=="html"{return render_html_artifact(app,frozen,output);}
+    if frozen.format!="pdf"{return Err("unsupported_format".into());}
+    let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
+        .map_err(|_|"export_snapshot_invalid_request".to_string())?;
+    if resolved.values()!=&frozen.options{return Err("export_snapshot_invalid_request".into());}
+    // Reuse the exact frozen layout artifact, without rasterizing a page or
+    // probing a device-specific PDF viewer/renderer. Only this private cache
+    // chooses the path; no client field can supply a file or another source.
+    let artifact=pdf.ok_or("export_snapshot_output_unverified")?;
+    if artifact.key!=crate::export_preview::snapshot_key(frozen)||artifact.format!="pdf"||artifact.file!=artifact.pdf{
+        return Err("export_snapshot_render_failed".into());
+    }
+    let bytes=artifact.read_verified_pdf(MAX_COPY_ARTIFACT_BYTES).map_err(str::to_string)?;
+    if crate::speech::cancelled(){return Err("cancelled".into());}
+    fs::write(output,&bytes).map_err(|_|"export_snapshot_persistence_failed".to_string())?;
+    Ok(crate::mdexport::ExportResult{ok:true,path:None,size:Some(bytes.len()as u64),
+        warns:Some(artifact.warnings.clone()),error:None,canceled:Some(false)})
 }
 fn render_html_artifact(app:&Arc<App>,frozen:&crate::export_snapshot::Frozen,output:&Path)->Result<crate::mdexport::ExportResult,String>{
     let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone())
@@ -257,14 +318,27 @@ pub(crate) fn commit(app:&Arc<App>,body:&Value,pick:impl FnOnce(&crate::native_d
     let resolved:crate::publication_typography::ResolvedOptions=serde_json::from_value(frozen.resolved_options.clone()).map_err(|_|error("export_snapshot_invalid_request"))?;
     if resolved.values()!=&frozen.options{return Err(error("export_snapshot_invalid_request"));}
     let cached=crate::export_preview::cached(&crate::export_preview::snapshot_key(&frozen));
-    let rendered=if let Some(cached)=cached{
-        fs::copy(&cached.file,&artifact).map_err(|_|"export_snapshot_render_failed".to_string()).map(|size|crate::mdexport::ExportResult{ok:true,path:Some(artifact.to_string_lossy().into_owned()),size:Some(size),warns:Some(cached.warnings.clone()),error:None,canceled:Some(false)})
+    let mut verified_pdf=None;
+    let rendered=if let Some(cached)=cached.as_ref(){
+        if frozen.format=="pdf"{
+            // The cache key binds inputs, not the bytes currently at its path.
+            // Keep the generation-verified owned bytes through intent, publish
+            // and finish; never copy a path and then bless its replacement.
+            let bytes=match crate::speech::with_cancel(guard.checker(),||cached.read_verified_pdf(crate::export_snapshot::MAX_SNAPSHOT_BYTES)){
+                Err("cancelled")=>return Ok(json!({"ok":false,"canceled":true,"error_code":"cancelled"})),
+                outcome=>outcome.map_err(error)?,
+            };
+            let size=bytes.len()as u64;verified_pdf=Some(bytes);
+            Ok(crate::mdexport::ExportResult{ok:true,path:None,size:Some(size),warns:Some(cached.warnings.clone()),error:None,canceled:Some(false)})
+        }else{
+            fs::copy(&cached.file,&artifact).map_err(|_|"export_snapshot_render_failed".to_string()).map(|size|crate::mdexport::ExportResult{ok:true,path:Some(artifact.to_string_lossy().into_owned()),size:Some(size),warns:Some(cached.warnings.clone()),error:None,canceled:Some(false)})
+        }
     }else{crate::speech::with_cancel(guard.checker(),||crate::mdexport::export_document_with_resolved_options(&frozen.format,&frozen.content,&frozen.base_dir.to_string_lossy(),&artifact.to_string_lossy(),&resolved,&frozen.name,&frozen.assets_dir,&app.paths.data_dir))};
     let rendered=match rendered{Ok(result)if result.ok=>result,Ok(_)=>return Err(error("export_snapshot_render_failed")),Err(message)=>{
         let code=crate::latex_compile::error_body(&message)["error_code"].as_str().unwrap_or("export_snapshot_render_failed").to_string();
         return Ok(json!({"ok":false,"error_code":code}));
     }};
-    let mut bytes=fs::read(&artifact).map_err(|_|error("export_snapshot_render_failed"))?;
+    let mut bytes=match verified_pdf{Some(bytes)=>bytes,None=>fs::read(&artifact).map_err(|_|error("export_snapshot_render_failed"))?};
     if bytes.len()>crate::export_snapshot::MAX_SNAPSHOT_BYTES{return Err(error("export_snapshot_budget"));}
     store.validate_runtime(&frozen,&app.paths.assets_dir).map_err(error)?;
     let mut dependencies=Vec::<(PathBuf,String)>::new();let mut dependency_bytes=Vec::new();let mut bundle_bytes=bytes.len();let mut resource_destination=None;

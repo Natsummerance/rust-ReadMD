@@ -7,6 +7,16 @@ pub fn extract(bytes: &[u8]) -> Result<String, String> {
 }
 
 pub(crate) fn extract_document(doc: &lopdf::Document, bytes: &[u8]) -> Result<String, String> {
+    extract_with(doc,bytes,&||Ok(()),pdf_extract::extract_text_from_mem)
+}
+/// The proof binds the exact document/buffer before rich text reparses it and
+/// reaches its internal get_pages(). It cannot accept a different raw buffer.
+pub(crate) fn extract_preview(pdf:&crate::export_preview::pdf_pages::CheckedPdf<'_>,check:&dyn Fn()->Result<(),String>)->Result<String,String>{
+    extract_with(pdf.document(),pdf.bytes(),check,pdf_extract::extract_text_from_mem)
+}
+fn extract_with(doc:&lopdf::Document,bytes:&[u8],check:&dyn Fn()->Result<(),String>,
+    rich:impl FnOnce(&[u8])->Result<String,pdf_extract::OutputError>)->Result<String,String>{
+    check()?;
     let unsupported = doc
         .objects
         .values()
@@ -19,18 +29,26 @@ pub(crate) fn extract_document(doc: &lopdf::Document, bytes: &[u8]) -> Result<St
                     .is_some_and(|v| v != b"Identity-H" && v != b"Identity-V")
         });
     if !unsupported {
-        if let Ok(Ok(text)) = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes))
+        check()?;
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||rich(bytes)));
+        check()?;
+        if let Ok(Ok(text)) = result
         {
             return Ok(text);
         }
     }
+    check()?;
     let pages: Vec<_> = doc.get_pages().into_keys().collect();
     // This parsed document is local to the projection and is discarded even
     // when an extractor panics. No mutable document state escapes the boundary.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.extract_text(&pages)))
-        .map_err(|_| "pdf_text_unavailable")?
-        .map_err(|_| "pdf_text_unavailable".into())
+    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.extract_text(&pages)));
+    check()?;
+    result.map_err(|_|"pdf_text_unavailable")?.map_err(|_|"pdf_text_unavailable".into())
 }
+
+#[cfg(test)]
+#[path="pdf_text_preview_tests.rs"]
+mod preview_tests;
 
 /// A narrow check for our generated PDFs, never an imported-PDF validator.
 /// ToUnicode/ActualText may legitimately contain U+FFFD and do not establish
@@ -538,6 +556,8 @@ mod tests {
             b"UniGB-UCS2-H"
         );
         assert!(super::extract(&bytes).unwrap().contains(text));
+        let checked=crate::export_preview::pdf_pages::CheckedPdf::parse(&bytes,&||Ok(())).ok().unwrap();
+        assert!(super::extract_preview(&checked,&||Ok(())).unwrap().contains(text));
     }
 
     #[test]

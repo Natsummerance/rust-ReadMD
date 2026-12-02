@@ -4,17 +4,19 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const MAX_PDF_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = super::pdf_pages::MAX_BYTES as u64;
 
 fn read_pdf(path: &Path) -> Result<Vec<u8>, String> {
     publication_budget::check()?;
-    if path.metadata().map_err(|_| "preview_expired")?.len() > MAX_PDF_BYTES {
-        return Err("preview_too_large".into());
-    }
-    // Artifacts are immutable files owned by the preview cache.
-    let bytes = std::fs::read(path).map_err(|_| "preview_expired")?;
+    let parent=dunce::canonicalize(path.parent().ok_or("preview_expired")?).map_err(|_|"preview_expired")?;
+    let path=parent.join(path.file_name().ok_or("preview_expired")?);
+    let bytes=crate::export_snapshot::read_absolute(&path,MAX_PDF_BYTES as usize).map_err(|code|
+        if code=="export_snapshot_budget"{"preview_too_large"}else{"preview_expired"})?;
     publication_budget::check()?;
     Ok(bytes)
+}
+fn checked_pdf<'a>(bytes:&'a[u8],budget:&publication_budget::Check)->Result<super::pdf_pages::CheckedPdf<'a>,String>{
+    super::pdf_pages::CheckedPdf::parse(bytes,&||budget.check()).map_err(super::pdf_pages::Error::preview)
 }
 
 // Older PDFium workers send their native BMP raster. Preserve legacy packs
@@ -94,17 +96,21 @@ fn describe_page(
     id: lopdf::ObjectId,
     number: u32,
     include_text: bool,
-) -> (Vec<f64>, String) {
+    budget:&publication_budget::Check,
+) -> Result<(Vec<f64>, String),String> {
+    budget.check()?;
     let dimensions = sheet_bounds(doc, id).map(Vec::from).unwrap_or_default();
     let text = if include_text {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.extract_text(&[number])))
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.extract_text(&[number])));
+        budget.check()?;
+        result
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default()
     } else {
         String::new()
     };
-    (dimensions, text)
+    budget.check()?;Ok((dimensions, text))
 }
 
 pub(crate) fn preview_for_request(
@@ -126,11 +132,10 @@ pub(super) fn payload(
     data: &Path,
     assets: &Path,
 ) -> Result<Value, String> {
-    let pdf = read_pdf(&artifact.pdf)?;
-    let document = lopdf::Document::load_mem(&pdf).map_err(|_| "pdf_invalid")?;
-    let pages = document.get_pages();
-    let first = pages.values().next().ok_or("invalid_page_range")?;
     let budget = publication_budget::capture();
+    let pdf = read_pdf(&artifact.pdf)?;
+    let checked=checked_pdf(&pdf,&budget)?;let document=checked.document();let pages=checked.pages();
+    let first = pages.first().ok_or("invalid_page_range")?;
     budget.check()?;
     let rendered = image_export::raster_page(&pdf, &artifact.pdf, 0, data, assets);
     budget.check()?;
@@ -144,11 +149,13 @@ pub(super) fn payload(
     };
     let need_pdf = !paged;
     let (dimensions, page_text) =
-        describe_page(&document, *first, 1, paged && first_page.is_some());
+        describe_page(&document, *first, 1, paged && first_page.is_some(),&budget)?;
     let text = if paged && first_page.is_some() {
         page_text
     } else {
-        crate::pdf_text::extract_document(&document, &pdf).unwrap_or_default()
+        let result=crate::pdf_text::extract_preview(&checked,&||budget.check());
+        budget.check()?;
+        match result{Ok(text)=>text,Err(code)if budget.interrupted(&code)=>return Err(code),Err(_)=>String::new()}
     };
     let mut value = json!({
         "ok":true, "key":artifact.key, "format":artifact.format, "firstPage":first_page,
@@ -185,15 +192,15 @@ pub(super) fn page(
             if index == 0 {
                 return Err("invalid_page_range".into());
             }
+            let budget=publication_budget::capture();
             let pdf = read_pdf(&artifact.pdf)?;
-            let doc = lopdf::Document::load_mem(&pdf).map_err(|_| "pdf_invalid")?;
+            let checked=checked_pdf(&pdf,&budget)?;let doc=checked.document();let pages=checked.pages();
             let n = u32::try_from(index).map_err(|_| "invalid_page_range")?;
-            let id = doc
-                .get_pages()
-                .get(&n)
+            let id = pages
+                .get(index-1)
                 .copied()
                 .ok_or("invalid_page_range")?;
-            let (dimensions, text) = describe_page(&doc, id, n, true);
+            let (dimensions, text) = describe_page(&doc, id, n, true,&budget)?;
             let png = preview_png(image_export::raster_page(
                 &pdf,
                 &artifact.pdf,
@@ -213,6 +220,76 @@ pub(super) fn page(
 mod tests {
     use super::*;
     use lopdf::{dictionary, Document, Object};
+    fn artifact(count:i64,format:&str)->Artifact{
+        artifact_document(super::super::pdf_pages::tests::document(count),format)
+    }
+    fn artifact_document(document:Document,format:&str)->Artifact{
+        let directory=tempfile::tempdir().unwrap();let pdf=directory.path().join("layout.pdf");
+        std::fs::write(&pdf,super::super::pdf_pages::tests::bytes(document)).unwrap();
+        Artifact{key:uuid::Uuid::new_v4().to_string(),file:if format=="pdf"{pdf.clone()}else{directory.path().join("document.docx")},
+            pdf,format:format.into(),warnings:Vec::new(),projection_engine:"rust".into(),source_map:None,generated_pdf:None,
+            _directory:directory,created:std::time::Instant::now()}
+    }
+    #[test]
+    fn normal_pdf_and_word_projection_keep_the_same_bytes_text_dimensions_and_payload_fields(){
+        for format in ["pdf","docx"]{
+            let artifact=artifact(1,format);let root=artifact.pdf.parent().unwrap();let expected=std::fs::read(&artifact.pdf).unwrap();
+            let result=payload(&artifact,false,root,root).unwrap();
+            assert_eq!(result["ok"],true);assert_eq!(result["pages"],1);assert_eq!(result["format"],format);
+            assert_eq!(result["mode"],if format=="pdf"{"artifact"}else{"shared-layout"});
+            assert_eq!(result["dimensions"],json!([0.0,0.0,200.0,300.0]));assert!(result["text"].as_str().unwrap().contains("Preview body"));
+            assert_eq!(STANDARD.decode(result["pdf"].as_str().unwrap()).unwrap(),expected);
+            assert!(result.get("firstPage").is_some());assert_eq!(result["warnings"],json!([]));
+        }
+    }
+    #[test]
+    fn invalid_counts_are_rejected_before_full_preview_page_text_or_device_rendering(){
+        // The i64::MAX case is exercised directly at the checked-buffer gate;
+        // keep this whole rendering-path regression safe if that gate regresses.
+        for count in [-1,0,2,super::super::pdf_pages::MAX_PAGES as i64+1]{
+            let artifact=artifact(count,"pdf");let root=artifact.pdf.parent().unwrap();
+            assert_eq!(payload(&artifact,false,root,root).unwrap_err(),"pdf_invalid");
+            assert_eq!(payload(&artifact,true,root,root).unwrap_err(),"pdf_invalid");
+            assert_eq!(page(&artifact,1,root,root).unwrap_err(),"pdf_invalid");
+        }
+    }
+    #[test]
+    fn cached_page_api_returns_a_structured_rejection_for_forged_counts(){
+        let artifact=super::super::publish(artifact(2,"pdf"));let root=tempfile::tempdir().unwrap();
+        let app=std::sync::Arc::new(crate::App::bootstrap(AppPaths::with_dirs(&root.path().join("data"),root.path(),root.path())).unwrap());
+        let(status,result)=crate::server::call_in_process(&app,"POST","/api/export/preview",Some(&json!({"key":artifact.key,"page":1})));
+        assert_eq!(status,200);assert_eq!(result["ok"],false);assert_eq!(result["error_code"],"pdf_invalid");assert_eq!(result["error"],"pdf_invalid");
+        assert!(result.get("png").is_none());assert!(result.get("pages").is_none());
+    }
+    #[test]
+    fn inconsistent_parent_is_rejected_by_full_page_and_cached_api_without_changing_the_pdf(){
+        for format in ["pdf","docx"]{
+            let mut doc=super::super::pdf_pages::tests::document(1);
+            let(root,_,page_id)=super::super::pdf_pages::tests::nested_ids(&doc);
+            // This acyclic mismatch is safe even if the gate regresses; self
+            // cycles are tested only at the gate, never through text extraction.
+            doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap().set("Parent",root);
+            let artifact=artifact_document(doc,format);let root=artifact.pdf.parent().unwrap();
+            let original=std::fs::read(&artifact.pdf).unwrap();
+            assert_eq!(payload(&artifact,false,root,root).unwrap_err(),"pdf_invalid");
+            assert_eq!(payload(&artifact,true,root,root).unwrap_err(),"pdf_invalid");
+            assert_eq!(page(&artifact,1,root,root).unwrap_err(),"pdf_invalid");
+            let artifact=super::super::publish(artifact);let root=tempfile::tempdir().unwrap();
+            let app=std::sync::Arc::new(crate::App::bootstrap(AppPaths::with_dirs(&root.path().join("data"),root.path(),root.path())).unwrap());
+            let(status,result)=crate::server::call_in_process(&app,"POST","/api/export/preview",Some(&json!({"key":artifact.key,"page":1})));
+            assert_eq!(status,200);assert_eq!(result["ok"],false);assert_eq!(result["error_code"],"pdf_invalid");assert_eq!(result["error"],"pdf_invalid");
+            assert!(result.get("png").is_none());assert!(result.get("pages").is_none());
+            assert_eq!(std::fs::read(&artifact.pdf).unwrap(),original);
+        }
+    }
+    #[test]
+    fn cancelled_preview_does_not_publish_even_with_a_valid_tree(){
+        let artifact=artifact(1,"pdf");let root=artifact.pdf.parent().unwrap();
+        crate::speech::with_cancel(std::sync::Arc::new(||true),||{
+            assert_eq!(payload(&artifact,false,root,root).unwrap_err(),"cancelled");
+            assert_eq!(page(&artifact,1,root,root).unwrap_err(),"cancelled");
+        });
+    }
 
     #[test]
     fn thumbnail_and_full_preview_use_the_rotated_visible_sheet() {

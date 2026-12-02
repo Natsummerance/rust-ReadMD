@@ -36,6 +36,12 @@ async function fixture(settings = {}) {
   const window = { READMD_ENGINE: 'rust', READMD_MOBILE: settings.mobile === true, crypto: { randomUUID, subtle: webcrypto.subtle }, i18n: { t: (key, params) => key + (params ? JSON.stringify(params) : '') },
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
     dispatchEvent(event) { for (const listener of listeners.get(event.type) || []) listener(event); } };
+  if (settings.holdDigest || settings.digestFailure) window.crypto.subtle = { async digest(algorithm, bytes) {
+    calls.push({ url: 'artifact-digest', body: { algorithm, size: bytes.byteLength } });
+    if (settings.holdDigest) { settings.holdDigest.entered.resolve(); await settings.holdDigest.release.promise; }
+    if (settings.digestFailure) throw Error('secret digest failure');
+    return webcrypto.subtle.digest(algorithm, bytes);
+  } };
   if (settings.mobile) {
     window.ReadMDRecovery = { flush: async () => { calls.push({ url: 'recovery', body: {} }); return !settings.recoveryFailure; } };
     if (!settings.nativeMissing) window.ReadMDNativeSaveDocument = async (blob, name) => {
@@ -51,8 +57,7 @@ async function fixture(settings = {}) {
     if (url === '/api/export/preview') {
       assert.ok(frozen.has(body.snapshot_id));
       assert.equal(frozen.get(body.snapshot_id).runtime_ready, true);
-      if (settings.holdPdfPreview) { settings.holdPdfPreview.entered.resolve(); await settings.holdPdfPreview.release.promise; }
-      if (settings.mobile) return response({ ok: true, format: 'pdf', mode: 'artifact', pages: 1, pdf: mobilePdfBytes.toString('base64'), warnings: [], ...settings.pdfPreview });
+      if (settings.mobile) return response({ ok: false, error_code: 'pdf_engine_unavailable' }, false);
       return response({ ok: true, format: 'epub', warnings: [] });
     }
     if (url === '/api/review') {
@@ -93,11 +98,14 @@ async function fixture(settings = {}) {
     }
     if (body.action === 'discard') return response({ ok: true });
     if (body.action === 'artifact') {
-      assert.ok(frozen.has(body.snapshot_id));
+      const prepared = frozen.get(body.snapshot_id); assert.ok(prepared);
+      if (settings.holdPdfArtifact) { settings.holdPdfArtifact.entered.resolve(); await settings.holdPdfArtifact.release.promise; }
       if (settings.artifactFailure) return response({ ok: false, error_code: settings.artifactFailure }, false);
-      return response({ ok: true, format: 'html', mime: 'text/html;charset=utf-8', encoding: 'base64',
-        bytes_base64: mobileHtmlBytes.toString('base64'), sha256: createHash('sha256').update(mobileHtmlBytes).digest('hex'),
-        size: mobileHtmlBytes.length, snapshot_id: body.snapshot_id, exported_copy: true, ...settings.htmlArtifact });
+      const pdf = prepared.format === 'pdf', bytes = pdf ? mobilePdfBytes : mobileHtmlBytes;
+      return response({ ok: true, format: pdf ? 'pdf' : 'html', mime: pdf ? 'application/pdf' : 'text/html;charset=utf-8', encoding: 'base64',
+        bytes_base64: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'),
+        size: bytes.length, snapshot_id: body.snapshot_id, exported_copy: true, artifact_only: true,
+        ...(pdf ? { mode: 'artifact', pages: 1, ...settings.pdfArtifact } : settings.htmlArtifact) });
     }
     if (body.action === 'figures') {
       const prepared = frozen.get(body.snapshot_id); assert.equal(prepared.runtime_ready, true);
@@ -568,14 +576,14 @@ test('mobile PDF exports the frozen artifact bytes only after recovery and nativ
   app.tab.isDirty = true; app.tab.recoveryKey = 'keep-draft'; app.tab._recoveryContent = app.tab.content;
   const draft = retainedMobileDraft(app), review = clone(app.snapshot);
   await app.run();
-  const preview = app.calls.find(call => call.url === '/api/export/preview');
+  const artifact = app.calls.find(call => call.url === '/api/export/snapshot' && call.body.action === 'artifact');
   const saved = app.calls.find(call => call.url === 'mobile-save');
-  assert.ok(preview); assert.equal(preview.body.snapshot_id, 'snapshot-1'); assert.equal(preview.body.delivery, undefined);
+  assert.ok(artifact); assert.equal(artifact.body.snapshot_id, 'snapshot-1'); assert.equal(app.calls.some(call => call.url === '/api/export/preview'), false);
   assert.deepEqual(saved.body, { name: 'A.pdf', type: 'application/pdf', size: mobilePdfBytes.length, bytes: mobilePdfBytes.toString('base64') });
   assert.ok(app.calls.findIndex(call => call.url === 'recovery') < app.calls.indexOf(saved));
   assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review);
   assert.equal(app.choices.length, 0); assertNoMobileReviewCommit(app);
-  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'discard']);
+  assert.deepEqual(app.calls.filter(call => call.url === '/api/export/snapshot').map(call => call.body.action), ['prepare', 'figures', 'artifact', 'discard']);
   assert.equal(app.nodes.get('export-result').className, 'export-result ok');
   assert.match(app.nodes.get('export-result').textContent, /storage\.draftKept/);
 });
@@ -638,12 +646,12 @@ test('mobile PDF stops before native saving when recovery is not durable or its 
 });
 
 test('mobile PDF rejects page projections, malformed data, and oversized artifacts before opening a picker', async () => {
-  for (const pdfPreview of [
-    { format: 'docx' }, { mode: 'shared-layout' }, { pages: 0 }, { pages: 1.5 }, { pdf: null }, { pdf: '' },
-    { pdf: 'not base64' }, { pdf: '====' }, { pdf: Buffer.from('not a PDF').toString('base64') },
-    { pdf: 'A'.repeat(Math.ceil((32 * 1024 * 1024) / 3) * 4 + 4) },
+  for (const pdfArtifact of [
+    { format: 'docx' }, { mode: 'shared-layout' }, { pages: 0 }, { pages: 1.5 }, { bytes_base64: null }, { bytes_base64: '' },
+    { bytes_base64: 'not base64' }, { bytes_base64: '====' }, { bytes_base64: Buffer.from('not a PDF').toString('base64') },
+    { bytes_base64: 'A'.repeat(Math.ceil((32 * 1024 * 1024) / 3) * 4 + 4) },
   ]) {
-    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfPreview });
+    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfArtifact });
     await app.run();
     assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
     assert.equal(app.nodes.get('export-result').className, 'export-result err');
@@ -655,7 +663,7 @@ test('mobile PDF rejects page projections, malformed data, and oversized artifac
 test('mobile PDF discards a late render without opening a picker or changing a reopened export panel', async () => {
   for (const change of ['reopen', 'format']) {
     const gate = { entered: barrier(), release: barrier() };
-    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdPdfPreview: gate });
+    const app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdPdfArtifact: gate });
     const exporting = app.run(); await gate.entered.promise;
     if (change === 'reopen') vm.runInContext('exportOpenEpoch++', app.context); else app.state.export.fmt = 'html';
     app.nodes.get('export-result').textContent = 'new panel';
@@ -680,10 +688,131 @@ test('mobile PDF preserves a reopened panel while reporting an already verified 
 });
 
 test('mobile PDF render cancellation does not open a picker or claim an export failure', async () => {
-  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfPreview: { ok: false, error_code: 'cancelled' } });
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', artifactFailure: 'cancelled' });
   await app.run();
   assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
   assert.equal(app.nodes.get('export-result').textContent, 'task.cancelled');
   assert.equal(app.toasts.some(text => text.includes('toast.exportSuccess') || text.includes('toast.exportFailed')), false);
   assertNoMobileReviewCommit(app);
+});
+
+for (const [name, pdfArtifact] of [
+  ['missing ok', { ok: undefined }], ['wrong frozen ID', { snapshot_id: 'another-snapshot' }], ['missing frozen ID', { snapshot_id: undefined }],
+  ['wrong MIME', { mime: 'text/html;charset=utf-8' }], ['missing MIME', { mime: undefined }], ['wrong encoding', { encoding: 'utf8' }],
+  ['missing copy proof', { exported_copy: undefined }], ['missing artifact-only proof', { artifact_only: undefined }],
+  ['non-artifact output', { artifact_only: false }], ['wrong length', { size: mobilePdfBytes.length + 1 }],
+  ['negative length', { size: -1 }], ['string length', { size: String(mobilePdfBytes.length) }], ['missing length', { size: undefined }],
+  ['wrong digest', { sha256: '0'.repeat(64) }], ['missing digest', { sha256: undefined }], ['malformed digest', { sha256: 'invalid' }],
+  ['unsafe page count', { pages: Number.MAX_SAFE_INTEGER + 1 }], ['missing page count', { pages: undefined }],
+]) test('mobile PDF rejects ' + name + ' before system saving while retaining source and review', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfArtifact });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content; const draft = retainedMobileDraft(app), review = clone(app.snapshot);
+  await app.run();
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assert.equal(app.nodes.get('export-result').className, 'export-result err');
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.deepEqual(app.snapshot, review); assertNoMobileReviewCommit(app);
+  assert.equal(app.calls.filter(call => call.body.action === 'discard').length, 1);
+});
+
+test('mobile PDF detects altered binary bytes even when its PDF header and declared length still match', async () => {
+  const bytes = Buffer.from(mobilePdfBytes); bytes[bytes.length - 2] ^= 1;
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfArtifact: { bytes_base64: bytes.toString('base64') } });
+  await app.run(); assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+  assert.equal(app.nodes.get('export-result').className, 'export-result err'); assertNoMobileReviewCommit(app);
+});
+
+test('mobile PDF rejects a non-PDF even if the artifact supplies a matching length and SHA', async () => {
+  const bytes = Buffer.from('HTML or another artifact is not a PDF');
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', pdfArtifact: {
+    bytes_base64: bytes.toString('base64'), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } });
+  await app.run(); assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+  assert.equal(app.nodes.get('export-result').className, 'export-result err'); assertNoMobileReviewCommit(app);
+});
+
+for (const digest of ['missing', 'failure']) test('mobile PDF requires a successful WebCrypto digest: ' + digest, async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', digestFailure: digest === 'failure' });
+  if (digest === 'missing') delete app.context.window.crypto.subtle;
+  app.tab.isDirty = true; const draft = retainedMobileDraft(app); await app.run();
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assert.equal(app.nodes.get('export-result').className, 'export-result err');
+  assert.deepEqual(retainedMobileDraft(app), draft); assert.equal(app.toasts.some(text => text.includes('secret')), false); assertNoMobileReviewCommit(app);
+});
+
+test('mobile PDF canceled during SHA verification retains the durable draft and never opens the picker', async () => {
+  const gate = { entered: barrier(), release: barrier() }, app = await fixture({ mobile: true, noPending: true, format: 'pdf', holdDigest: gate });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content; const draft = retainedMobileDraft(app); let cancelled = false;
+  const exporting = app.context.runExportOnce('export-digest-cancel', { isCancelled: () => cancelled });
+  await gate.entered.promise; cancelled = true; gate.release.resolve(); await exporting;
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), false); assert.equal(app.nodes.get('export-result').textContent, 'task.cancelled');
+  assert.deepEqual(retainedMobileDraft(app), draft); assertNoMobileReviewCommit(app);
+});
+
+function missingPreview(app, id, language = 'en') {
+  const base = path.join(__dirname, '../assets/i18n');
+  const strings = JSON.parse(fs.readFileSync(path.join(base, language + '.json'), 'utf8'));
+  const fallback = JSON.parse(fs.readFileSync(path.join(base, 'en.json'), 'utf8'));
+  const element = (tag = 'div') => ({ tagName: tag.toUpperCase(), textContent: '', children: [], disabled: false,
+    replaceChildren(...nodes) { this.children = nodes; }, append(...nodes) { this.children.push(...nodes); }, setAttribute() {},
+    classList: { add() {}, remove() {} } });
+  const host = element(), button = element('button');
+  for (const [id, node] of [['export-preview-capability', host], ['export-preview-card', element()], ['export-preview-paper-meta', element()],
+    ['export-preview-prev-btn', element('button')], ['export-preview-next-btn', element('button')], ['export-run', button]]) app.nodes.set(id, node);
+  app.context.document.createElement = element;
+  app.context._t = key => strings[key] ?? fallback[key] ?? key;
+  app.context.previewMissing = { id, code: { pdfium: 'pdf_engine_unavailable', fonts: 'publication_fonts_unavailable', typst: 'typst_engine_unavailable' }[id] };
+  vm.runInContext('nativeExportPreview.missingCapability = previewMissing; renderNativeExportCapabilityRequired(nativeExportPreview.generation);', app.context);
+  return { host, button, strings };
+}
+
+for (const language of ['zh-CN', 'en']) test('mobile PDF preview-only limitation in ' + language + ' offers no unsupported install and still exports a verified copy', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', trackCapabilities: true });
+  const { host, button, strings } = missingPreview(app, 'pdfium', language);
+  assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 0);
+  assert.equal(host.children[0].textContent, strings['export.pdfPreviewUnavailable'] + ' ' + strings['export.pdfSaveWithoutPreview']);
+  assert.equal(button.disabled, false); assert.equal(app.nodes.get('export-preview-prev-btn').disabled, true);
+  assert.equal(app.nodes.get('export-preview-next-btn').disabled, true);
+  await app.run(); assert.equal(app.nodes.get('export-result').className, 'export-result ok');
+  assert.equal(app.calls.filter(call => call.url === 'mobile-save').length, 1);
+  assert.equal(app.calls.some(call => call.url === 'capability' && call.body.id === 'pdfium'), false); assertNoMobileReviewCommit(app);
+});
+
+test('mobile PDF without a system-save bridge does not promise an available export', async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf', nativeMissing: true });
+  const { host, strings } = missingPreview(app, 'pdfium');
+  assert.equal(host.children[0].textContent, strings['export.pdfPreviewUnavailable']);
+  assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 0);
+  await app.run(); assert.equal(app.calls.some(call => call.url === 'mobile-save'), false);
+  assert.equal(app.calls.some(call => call.body.action === 'artifact'), false);
+});
+
+for (const [mobile, format, id] of [[false, 'pdf', 'pdfium'], [false, 'pdf', 'fonts'], [false, 'pdf', 'typst']]) test(`missing ${id} retains its existing installation flow for ${mobile ? 'mobile' : 'desktop'} ${format}`, async () => {
+  const app = await fixture({ mobile, noPending: true, format }); const { host, strings } = missingPreview(app, id);
+  assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 1);
+  assert.equal(host.children[0].textContent, strings['error.' + app.context.previewMissing.code]);
+});
+
+for (const [format, id] of [['docx', 'pdfium'], ['pdf', 'fonts'], ['pdf', 'typst']]) test(`mobile ${format} missing ${id} reports the current management limitation instead of offering an invalid install`, async () => {
+  const app = await fixture({ mobile: true, noPending: true, format }); const { host, strings } = missingPreview(app, id);
+  assert.equal(host.children.filter(node => node.tagName === 'BUTTON').length, 0);
+  assert.equal(host.children[0].textContent, (id === 'fonts' ? strings['capability.fontsMissing'] + ' ' : '') + strings['error.capability_install_unavailable']);
+  assert.equal(host.children[0].textContent.includes(strings['export.pdfSaveWithoutPreview']), false);
+});
+
+for (const ready of [false, true]) test(`mobile PDF with production capability checks ${ready ? 'uses installed fonts' : 'stops for missing fonts without an installation attempt'}`, async () => {
+  const app = await fixture({ mobile: true, noPending: true, format: 'pdf' });
+  app.tab.isDirty = true; app.tab._recoveryContent = app.tab.content; const before = retainedMobileDraft(app), capabilityCalls = [];
+  const fetch = app.context.apiFetch;
+  app.context.apiFetch = async (url, options) => {
+    if (url !== '/api/capabilities/packs') return fetch(url, options);
+    const body = JSON.parse(options.body); capabilityCalls.push(body);
+    const result = body.action === 'publication_fonts_needed' ? { ok: true, required: true }
+      : body.action === 'status' ? { ok: true, ready, installed: ready, present: ready } : assert.fail('unexpected managed write/catalog: ' + body.action);
+    return { ok: true, json: async () => result };
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/core/capabilities.js'), 'utf8'), app.context);
+  app.context.ReadMDCapabilities = app.context.window.ReadMDCapabilities;
+  await app.run();
+  assert.equal(app.calls.some(call => call.url === 'mobile-save'), ready);
+  assert.equal(app.calls.some(call => call.body.action === 'artifact'), ready);
+  assert.equal(capabilityCalls.every(body => ['publication_fonts_needed', 'status'].includes(body.action)), true);
+  assert.deepEqual(retainedMobileDraft(app), before); assertNoMobileReviewCommit(app);
+  if (!ready) assert.match(app.toasts.at(-1), /not supported on this device yet/);
 });

@@ -345,12 +345,15 @@
     return d;
   }
   let capabilityPanelRefresh=null,capabilityPanelOperation=null,capabilityPanelGeneration=0;
+  const canManageCapabilityPacks=()=>window.ReadMDCapabilities?.canManagePacks?.()??window.READMD_MOBILE!==true;
+  const capabilityInstallUnavailable=()=>window.ReadMDCapabilities?.installUnavailableMessage?.()||t('error.capability_install_unavailable');
+  const capabilityErrorMessage=error=>error?.message==='capability_install_unavailable'?capabilityInstallUnavailable():t('error.'+error.message);
   function syncCapabilityPanelBusy(){
-    const row=document.getElementById('plugin-capability-pack'),busy=!!(capabilityPanelRefresh||capabilityPanelOperation);
-    if(row){row.setAttribute('aria-busy',String(busy));for(const button of row.querySelectorAll('button[data-capability-action]'))button.disabled=busy||button.dataset.capabilityBusy==='true';}
-    const offline=document.getElementById('plugin-offline-pack');if(offline)offline.disabled=busy;
+    const row=document.getElementById('plugin-capability-pack'),busy=!!(capabilityPanelRefresh||capabilityPanelOperation),mutable=canManageCapabilityPacks();
+    if(row){row.setAttribute('aria-busy',String(busy));for(const button of row.querySelectorAll('button[data-capability-action]'))button.disabled=busy||!mutable||button.dataset.capabilityBusy==='true';}
+    const offline=document.getElementById('plugin-offline-pack');if(offline){offline.disabled=busy||!mutable;offline.hidden=!mutable;offline.classList.toggle('hidden',!mutable);}
   }
-  function capabilityActionAllowed(button,data){return button.isConnected&&!button.disabled&&!data.busy&&!capabilityPanelRefresh&&!capabilityPanelOperation;}
+  function capabilityActionAllowed(button,data){return canManageCapabilityPacks()&&button.isConnected&&!button.disabled&&!data.busy&&!capabilityPanelRefresh&&!capabilityPanelOperation;}
   async function runCapabilityPanelOperation(action){
     if(capabilityPanelOperation)return false;
     const previous=capabilityPanelRefresh?.promise;
@@ -379,12 +382,14 @@
     const results=await Promise.allSettled(entries.map(p=>packRequest({action:'status',id:p.id})));
     if(generation!==capabilityPanelGeneration||capabilityPanelOperation||row!==document.getElementById('plugin-capability-pack'))return false;
     row.replaceChildren();row.classList.remove('hidden');
+    const mutable=canManageCapabilityPacks();
+    if(!mutable){const note=document.createElement('p');note.className='hint';note.setAttribute('role','status');note.textContent=capabilityInstallUnavailable();row.append(note);}
     for(let i=0;i<results.length;i++){
       const result=results[i],item=document.createElement('div');item.className='plugin-capability-item';row.append(item);
-      if(result.status!=='fulfilled'){item.textContent=t('error.'+result.reason.message);continue;}
+      if(result.status!=='fulfilled'){item.textContent=capabilityErrorMessage(result.reason);continue;}
       const data=result.value,entry=entries[i],engine=window.ReadMDCapabilities.label(entry),name=document.createElement('details');name.className='plugin-capability-details';const summary=document.createElement('summary'),title=document.createElement('strong');title.textContent=engine+' · '+t(data.busy?'error.'+(data.busy_code||'capability_install_busy'):data.installed?'plugin.installed':'plugin.notInstalled');summary.append(title);const purpose=document.createElement('p');purpose.textContent=window.ReadMDCapabilities.description(entry);purpose.hidden=!purpose.textContent;const sizes=document.createElement('p'),installed=window.ReadMDCapabilities.size(entry.installedBytes);sizes.textContent=entry.delivery==='bundled'?t('capability.core.name')+' · '+installed:t('capability.sizes',{download:window.ReadMDCapabilities.size(entry.downloadBytes),installed});name.append(summary,purpose,sizes);item.append(name);
-      if(!data.installed){const install=document.createElement('button');install.type='button';install.className='tb-btn';install.dataset.capabilityAction='install';install.dataset.capabilityBusy=String(!!data.busy);install.textContent=t('plugin.install');install.id='plugin-capability-install-'+data.id;install.onclick=async()=>{if(!capabilityActionAllowed(install,data))return;await runCapabilityPanelOperation(()=>window.ReadMDCapabilities.ensure(data.id));};item.append(install);}
-      if(data.present){const remove=document.createElement('button');remove.type='button';remove.className='tb-btn';remove.id=data.id==='pdfium'?'plugin-capability-uninstall':'plugin-capability-uninstall-'+data.id;remove.textContent=t('plugin.uninstall');remove.onclick=async()=>{
+      if(!data.installed&&mutable){const install=document.createElement('button');install.type='button';install.className='tb-btn';install.dataset.capabilityAction='install';install.dataset.capabilityBusy=String(!!data.busy);install.textContent=t('plugin.install');install.id='plugin-capability-install-'+data.id;install.onclick=async()=>{if(!capabilityActionAllowed(install,data))return;await runCapabilityPanelOperation(()=>window.ReadMDCapabilities.ensure(data.id));};item.append(install);}
+      if(data.present&&mutable){const remove=document.createElement('button');remove.type='button';remove.className='tb-btn';remove.id=data.id==='pdfium'?'plugin-capability-uninstall':'plugin-capability-uninstall-'+data.id;remove.textContent=t('plugin.uninstall');remove.onclick=async()=>{
         if(!capabilityActionAllowed(remove,data))return;
         try{const result=await runCapabilityPanelOperation(async()=>{
         if(!await confirmAction({title:t('plugin.uninstall'),message:t('capability.uninstallConfirm',{name:engine}),confirmText:t('plugin.uninstall'),cancelText:t('common.cancel'),danger:true}))return;
@@ -400,21 +405,23 @@
         try{return await window.ReadMDCapabilities.uninstall(data.id,{onJob:(_job,action)=>{cancelTask=action;if(cancelRequested)requestCancel();},onProgress:paint});}
         finally{operation.remove();}
         });if(result)showToast(t(result.cleanup_pending?'capability.cleanupPending':'plugin.uninstallSuccess',{name:engine}));}
-        catch(error){if(error.message!=='cancelled')showToast(t('error.'+error.message));}
+        catch(error){if(error.message!=='cancelled')showToast(capabilityErrorMessage(error));}
       };remove.dataset.capabilityAction='uninstall';remove.dataset.capabilityBusy=String(!!data.busy);item.append(remove);}
     }
     return true;
-    }catch(error){if(generation===capabilityPanelGeneration&&!capabilityPanelOperation){row.textContent=t('error.'+error.message);row.classList.remove('hidden');}return false;}
+    }catch(error){if(generation===capabilityPanelGeneration&&!capabilityPanelOperation){row.textContent=capabilityErrorMessage(error);row.classList.remove('hidden');}return false;}
     })().finally(()=>{if(capabilityPanelRefresh===pending)capabilityPanelRefresh=null;syncCapabilityPanelBusy();});
     return pending.promise;
   };
   window.installOfflineCapabilityPack=async()=>{
+    if(!canManageCapabilityPacks()){showToast(capabilityInstallUnavailable());return false;}
     if(capabilityPanelOperation||capabilityPanelRefresh)return;
     const install=async picked=>{if(!picked)return;try{const installed=await packRequest({action:'install',path:picked});showToast(t('capability.packInstalled',{name:window.ReadMDCapabilities.label(installed.id)}));}catch(error){showToast(t('error.'+error.message));}};
     if(hasPy){await runCapabilityPanelOperation(async()=>install(await py.choose_any_file()));return;}
     const input=document.createElement('input');input.type='file';input.accept='.readmd-pack';input.onchange=async()=>{const file=input.files?.[0];if(!file||capabilityPanelOperation)return;await runCapabilityPanelOperation(async()=>{try{const installed=await window.ReadMDCapabilities.upload(file);showToast(t('capability.packInstalled',{name:window.ReadMDCapabilities.label(installed.id)}));}catch(error){showToast(t('error.'+error.message));}});};input.click();
   };
   document.getElementById('plugin-offline-pack')?.addEventListener('click',()=>window.installOfflineCapabilityPack().catch(()=>showToast(t('error.capability_pack_invalid'))));
+  syncCapabilityPanelBusy();
   window.addEventListener('readmd:language-changed',()=>{if(!document.getElementById('plugin-modal')?.classList.contains('hidden'))window.refreshOfflineCapabilityPack();if(session){updateReadingMode();const original=$pdf('font').querySelector('option[value=""]');if(original)original.textContent=t('pdf.originalFont');}});
   window.openPdfEditor=choose;
   document.getElementById('btn-pdf-edit')?.addEventListener('click',choose);

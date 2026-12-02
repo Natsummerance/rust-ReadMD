@@ -1059,6 +1059,12 @@ function keepPreviewPage(page, result) {
 function renderNativeExportCapabilityRequired(generation) {
   const missing = nativeExportPreview.missingCapability;
   if (!missing) return;
+  const mobilePdfPreview = window.READMD_MOBILE === true && state.export.fmt === 'pdf' && missing.id === 'pdfium';
+  const mutable = window.ReadMDCapabilities?.canManagePacks?.() ?? (window.READMD_MOBILE !== true);
+  const installUnavailable = window.ReadMDCapabilities?.installUnavailableMessage?.() || _t('error.capability_install_unavailable');
+  const messageText = mobilePdfPreview ? _t('export.pdfPreviewUnavailable') +
+    (typeof window.ReadMDNativeSaveDocument === 'function' ? ' ' + _t('export.pdfSaveWithoutPreview') : '') : !mutable
+      ? (missing.id === 'fonts' ? _t('capability.fontsMissing') + ' ' : '') + installUnavailable : _t('error.' + missing.code);
   const card = $('export-preview-card');
   let status = $('export-preview-capability');
   if (card && !status) {
@@ -1070,7 +1076,11 @@ function renderNativeExportCapabilityRequired(generation) {
   for (const host of [status, $('export-preview-modal')?.querySelector('.export-preview-paper-wrapper')]) {
     if (!host) continue;
     host.replaceChildren(); host.setAttribute('aria-busy', 'false');
-    const message = document.createElement('p'); message.textContent = _t('error.' + missing.code);
+    const message = document.createElement('p'); message.textContent = messageText;
+    host.append(message);
+    // Mobile PDF generation does not need the desktop page-image renderer.
+    // Keep the system export action available without offering an unsupported pack.
+    if (mobilePdfPreview || !mutable) continue;
     const install = document.createElement('button'); install.type = 'button'; install.className = 'tb-btn'; install.textContent = _t('capability.installContinue');
     install.onclick = async event => {
       event.stopPropagation();
@@ -1078,9 +1088,9 @@ function renderNativeExportCapabilityRequired(generation) {
         nativeExportPreview.signature = ''; updateExportLivePreview();
       }
     };
-    host.append(message, install);
+    host.append(install);
   }
-  const meta = $('export-preview-paper-meta'); if (meta) meta.textContent = _t('error.' + missing.code);
+  const meta = $('export-preview-paper-meta'); if (meta) meta.textContent = messageText;
   for (const id of ['export-preview-prev-btn', 'export-preview-next-btn']) {
     const button = $(id); if (button) { button.disabled = true; button.classList.remove('is-visible'); }
   }
@@ -2403,24 +2413,19 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     if (!['pdf', 'html'].includes(format) || frozen.format !== format || frozen.pending_count !== 0 || frozen.pending_ids.length) throw exportSnapshotFailure('export_snapshot_consent_required');
     if (typeof window.ReadMDNativeSaveDocument !== 'function') throw exportSnapshotFailure('dialog_unavailable');
     let data;
-    if (format === 'pdf') {
-      // A page-image preview is not a PDF artifact.
-      const response = await apiFetch('/api/export/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }) });
-      data = await response.json();
-      if (data.canceled === true || data.error_code === 'cancelled') return { ok: false, canceled: true };
-      if (!response.ok || data.ok !== true) throw exportSnapshotFailure(data.error_code || 'export_failed');
-    } else {
-      try { data = await exportSnapshotRequest('artifact', { snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }); }
-      catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
-      if (data.canceled === true) return { ok: false, canceled: true };
-    }
+    // Both formats require a frozen, non-committing artifact receipt. A PDF
+    // page preview and a native readback alone cannot prove its snapshot identity.
+    try { data = await exportSnapshotRequest('artifact', { snapshot_id: frozen.snapshot_id, ...(taskId ? { task_id: taskId } : {}) }); }
+    catch (error) { if (error.code === 'cancelled') return { ok: false, canceled: true }; throw error; }
+    if (data.canceled === true) return { ok: false, canceled: true };
     const limit = 32 * 1024 * 1024;
-    const encoded = format === 'pdf' ? data.pdf : data.bytes_base64;
-    if (data.format !== format || typeof encoded !== 'string' || !encoded.length
-        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)
-        || format === 'html' && (data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== 'text/html;charset=utf-8'
-          || data.exported_copy !== true || !Number.isSafeInteger(data.size) || !/^[a-f0-9]{64}$/.test(data.sha256 || ''))) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    const encoded = data.bytes_base64, mime = format === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8';
+    if (data.ok !== true || data.format !== format || typeof encoded !== 'string' || !encoded.length
+        || typeof data.snapshot_id !== 'string' || !data.snapshot_id || data.snapshot_id !== frozen.snapshot_id || data.encoding !== 'base64' || data.mime !== mime
+        || data.exported_copy !== true || data.artifact_only !== true || !Number.isSafeInteger(data.size) || data.size < 1
+        || !/^[a-f0-9]{64}$/.test(data.sha256 || '')
+        || format === 'pdf' && (data.mode !== 'artifact' || !Number.isSafeInteger(data.pages) || data.pages < 1)) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    if (data.size > limit) throw exportSnapshotFailure('review_budget');
     if (encoded.length > Math.ceil(limit / 3) * 4) throw exportSnapshotFailure('review_budget');
     if (encoded.length % 4 || /[^A-Za-z0-9+/=]/.test(encoded)) throw exportSnapshotFailure('export_snapshot_output_unverified');
     let binary;
@@ -2428,12 +2433,10 @@ async function exportMobileCopy(frozen, suggestedName, taskId, task, epoch, form
     if (binary.length > limit) throw exportSnapshotFailure('review_budget');
     if (format === 'pdf' && !binary.startsWith('%PDF-')) throw exportSnapshotFailure('export_snapshot_output_unverified');
     const bytes = Uint8Array.from(binary, value => value.charCodeAt(0));
-    if (format === 'html') {
-      if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
-      const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
-      if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
-    }
-    const blob = new Blob([bytes], { type: format === 'pdf' ? 'application/pdf' : 'text/html;charset=utf-8' });
+    if (bytes.length !== data.size || !window.crypto?.subtle?.digest) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    const hash = [...new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
+    if (hash !== data.sha256) throw exportSnapshotFailure('export_snapshot_output_unverified');
+    const blob = new Blob([bytes], { type: mime });
     // Keep the current draft durable even if choosing a destination suspends or
     // terminates the app. Exporting a copy never clears this recovery record.
     if (!await window.ReadMDRecovery?.flush()) throw exportSnapshotFailure('review_persistence_failed');

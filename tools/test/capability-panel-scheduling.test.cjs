@@ -35,28 +35,37 @@ class Element {
   }
 }
 
-function harness({ status = async () => installed, confirm = async () => true, terminal, packs } = {}) {
+function harness({ status = async () => installed, confirm = async () => true, terminal, packs, mobile = false, language, fontsRequired = false, respond } = {}) {
   const body = new Element('body'), row = new Element('div'), offline = new Element('button');
   row.id = 'plugin-capability-pack'; offline.id = 'plugin-offline-pack'; body.append(row, offline);
   const find = (node, id) => node.id === id ? node : node.children.map(child => find(child, id)).find(Boolean);
   const requests = [], toasts = [], events = [], created = []; let confirmationCount = 0;
-  const window = { i18n: { currentLang: 'en', t: key => 'T:' + key }, addEventListener() {}, dispatchEvent: event => events.push(event.type) };
+  const window = { READMD_MOBILE: mobile, i18n: { currentLang: 'en', t: key => 'T:' + key }, addEventListener() {}, dispatchEvent: event => events.push(event.type),
+    ReadMDModal: { open() {}, close() {}, setGuard() {} } };
   const context = vm.createContext({
-    window, document: { body, getElementById: id => find(body, id), createElement: tag => { const element = new Element(tag); created.push(element); return element; } },
+    window, document: { body, addEventListener() {}, getElementById: id => find(body, id), createElement: tag => { const element = new Element(tag); created.push(element); return element; } },
     addEventListener() {}, Intl, setTimeout, clearTimeout, state: { modules: {} }, updateModuleUi() {}, hasPy: false,
     showToast: text => toasts.push(text), confirmAction: () => { confirmationCount++; return confirm(); },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     apiFetch: async (_url, options) => {
       const request = JSON.parse(options.body); requests.push(request);
+      if (respond) { const custom = await respond(request); if (custom) return { ok: custom.ok !== false, status: custom.ok === false ? 422 : 200, json: async () => custom }; }
       let data;
       if (request.action === 'catalog') data = { ok: true, packs: packs || [{ id: 'node', available: true, name: 'Node.js', descriptionKey: 'node.about', downloadBytes: 1, installedBytes: 1 }] };
       else if (request.action === 'status') data = await status();
+      else if (request.action === 'publication_fonts_needed') data = { ok: true, required: fontsRequired };
       else if (request.action === 'uninstall_start') data = { ok: true, job: 'owned-vm-uninstall', phase: 'removing', files_done: 0, files_total: 2 };
       else if (request.action === 'download_status') { assert(terminal, 'Explicit terminal fixture required'); data = await terminal.promise; }
       else throw Error('Unexpected request: ' + request.action);
       return { ok: true, status: 200, json: async () => data };
     },
   });
+  if (language) {
+    vm.runInContext(fs.readFileSync(path.join(root, 'assets/js/core/i18n.js'), 'utf8'), context);
+    window.i18n.currentLang = language;
+    window.i18n.dict = JSON.parse(fs.readFileSync(path.join(root, 'assets/i18n', language + '.json'), 'utf8'));
+    window.i18n.fallbackDict = JSON.parse(fs.readFileSync(path.join(root, 'assets/i18n/en.json'), 'utf8'));
+  }
   vm.runInContext(core, context, { filename: 'assets/js/core/capabilities.js' });
   vm.runInContext(pdf, context, { filename: 'assets/js/features/pdf.js' });
   return { context, window, row, requests, toasts, events, created, find: id => find(body, id), get confirmationCount() { return confirmationCount; } };
@@ -197,4 +206,99 @@ test('offline engine names remain readable in install receipts after a language 
   const en = JSON.parse(fs.readFileSync(path.join(root,'assets/i18n/en.json')));
   h.window.i18n.t = key => en[key] || key;
   assert.equal(capabilities.label('whisper'), en['plugin.whisper.name']);
+});
+
+const fontsPack = { ...JSON.parse(fs.readFileSync(path.join(root, 'assets/capabilities/catalog.json'), 'utf8')).packs.find(pack => pack.id === 'fonts'), available: true };
+const missingFonts = { ok: true, id: 'fonts', ready: false, installed: false, present: false, busy: false };
+for (const language of ['zh-CN', 'en', 'ja']) test(`mobile missing-font list and contextual prompt use an honest installation limitation in ${language}`, async () => {
+  const h = harness({ mobile: true, language, packs: [fontsPack], status: async () => missingFonts, fontsRequired: true });
+  const message = h.window.i18n.t('error.capability_install_unavailable');
+  assert.notEqual(message, 'error.capability_install_unavailable');
+  if (language === 'ja') {
+    assert.equal(Object.hasOwn(h.window.i18n.dict, 'error.capability_install_unavailable'), false, 'Other locales use the real English fallback');
+    assert.match(message, /not supported on this device yet/);
+  }
+  assert.equal(h.find('plugin-offline-pack').hidden, true); assert.equal(h.find('plugin-offline-pack').disabled, true);
+  await h.window.refreshOfflineCapabilityPack();
+  assert(h.row.textContent.includes(message));
+  assert.equal(h.created.find(node => node.tagName === 'STRONG').textContent, h.window.ReadMDCapabilities.label(fontsPack) + ' · ' + h.window.i18n.t('plugin.notInstalled'));
+  assert.equal(h.find('plugin-capability-install-fonts'), undefined); assert.equal(h.find('plugin-capability-uninstall-fonts'), undefined);
+  assert.equal(await h.window.ReadMDCapabilities.ensure('fonts'), false);
+  h.window.READMD_ENGINE = 'rust'; assert.equal(await h.window.ReadMDCapabilities.ensurePublication('中文', {}, 'pdf'), false);
+  assert.equal(await h.window.installOfflineCapabilityPack(), false);
+  assert(h.toasts.every(text => text === message));
+  assert.equal(h.created.some(node => node.id === 'capability-install-modal' || node.tagName === 'INPUT'), false);
+  assert(h.requests.every(request => ['catalog', 'status', 'publication_fonts_needed'].includes(request.action)));
+  assert.deepEqual(h.events, []); assert.deepEqual(Object.keys(h.context.state.modules), []);
+});
+
+for (const busy of [false, true]) test(`mobile verified installed resources remain listed and usable when busy=${busy}`, async () => {
+  const current = { ...missingFonts, ready: !busy, installed: true, present: true, busy, ...(busy ? { busy_code: 'capability_install_busy' } : {}) };
+  const h = harness({ mobile: true, language: 'en', packs: [fontsPack], status: async () => current });
+  await h.window.refreshOfflineCapabilityPack();
+  assert(h.row.textContent.includes(h.window.ReadMDCapabilities.label(fontsPack)));
+  assert(h.row.textContent.includes(h.window.i18n.t(busy ? 'error.capability_install_busy' : 'plugin.installed')));
+  assert.equal(await h.window.ReadMDCapabilities.ensure('fonts'), true);
+  assert.equal(h.find('plugin-capability-install-fonts'), undefined); assert.equal(h.find('plugin-capability-uninstall-fonts'), undefined);
+  assert.equal(h.created.some(node => node.id === 'capability-install-modal'), false); assert.deepEqual(h.toasts, []); assert.deepEqual(h.events, []);
+});
+
+test('mobile installation policy blocks public mutations without reading payloads and preserves its typed reason', async () => {
+  const h = harness({ mobile: true }), cap = h.window.ReadMDCapabilities;
+  const denied = error => error.message === 'capability_install_unavailable' && error.reason === 'managed_mutation_unsupported';
+  for (const action of ['install', 'uninstall', 'repair', 'download', 'import', 'upload_start', 'upload_finish', 'uninstall_start']) await assert.rejects(cap.request({ action, id: 'fonts' }), denied);
+  let reads = 0; await assert.rejects(cap.upload({ size: 1, slice() { reads++; } }, 'fonts'), denied);
+  await assert.rejects(cap.uninstall('fonts'), denied); assert.equal(reads, 0); assert.equal(h.requests.length, 0);
+  assert.equal((await cap.request({ action: 'status', id: 'node' })).installed, true); assert.equal(count(h, 'status'), 1);
+  assert.deepEqual(h.events, []);
+});
+
+test('an explicit backend mutation denial preserves reason, closes the installer and removes its invalid retry', async () => {
+  const h = harness({ language: 'en', packs: [fontsPack], status: async () => missingFonts,
+    respond: request => request.action === 'download' ? { ok: false, error_code: 'capability_install_failed', reason: 'managed_mutation_unsupported' } : null });
+  const cap = h.window.ReadMDCapabilities, pending = cap.ensure('fonts');
+  await until(() => h.find('capability-install-modal'));
+  const install = h.created.find(node => node.tagName === 'BUTTON' && node.textContent === h.window.i18n.t('capability.installContinue'));
+  assert(install); await install.onclick(); assert.equal(await pending, false);
+  assert.equal(cap.canManagePacks(), false); assert.equal(h.find('capability-install-modal'), undefined);
+  assert.deepEqual(h.toasts, [cap.installUnavailableMessage()]);
+  await assert.rejects(cap.request({ action: 'download', id: 'fonts' }), error => error.reason === 'managed_mutation_unsupported');
+  assert.equal(count(h, 'download'), 1, 'A rejected namespace is never retried as another install');
+  await h.window.refreshOfflineCapabilityPack();
+  assert.equal(h.find('plugin-capability-install-fonts'), undefined); assert.equal(h.find('plugin-offline-pack').hidden, true);
+});
+
+test('a status blocked by mobile recovery keeps its explicit reason and never reports installed', async () => {
+  const h = harness({ mobile: true, language: 'en', packs: [fontsPack], status: async () => ({ ok: false, error_code: 'capability_install_failed', reason: 'managed_mutation_unsupported' }) });
+  await assert.rejects(h.window.ReadMDCapabilities.request({ action: 'status', id: 'fonts' }), error => error.reason === 'managed_mutation_unsupported');
+  assert.equal(await h.window.ReadMDCapabilities.ensure('fonts'), false); await h.window.refreshOfflineCapabilityPack();
+  assert(h.row.textContent.includes(h.window.ReadMDCapabilities.installUnavailableMessage()));
+  assert.equal(h.created.some(node => node.tagName === 'STRONG'), false); assert.deepEqual(h.events, []);
+});
+
+test('a stale capability action cannot mutate after the mobile restriction becomes known', async () => {
+  const h = harness({ status: async () => installed }); await h.window.refreshOfflineCapabilityPack();
+  const old = h.find('plugin-capability-uninstall-node'); assert(old);
+  h.window.READMD_MOBILE = true;
+  await old.onclick(); assert.equal(h.confirmationCount, 0); assert.equal(count(h, 'uninstall_start'), 0);
+  await h.window.refreshOfflineCapabilityPack(); assert.equal(h.find('plugin-capability-uninstall-node'), undefined);
+  assert.equal(h.find('plugin-offline-pack').disabled, true);
+});
+
+test('desktop missing fonts keep their real install/import chooser and honest uninstalled status', async () => {
+  const h = harness({ language: 'en', packs: [fontsPack], status: async () => missingFonts });
+  await h.window.refreshOfflineCapabilityPack(); assert(h.find('plugin-capability-install-fonts'));
+  assert.equal(h.find('plugin-offline-pack').hidden, false); assert.equal(h.find('plugin-offline-pack').disabled, false);
+  const pending = h.window.ReadMDCapabilities.ensure('fonts'); await until(() => h.find('capability-install-modal'));
+  const install = h.created.find(node => node.tagName === 'BUTTON' && node.textContent === h.window.i18n.t('capability.installContinue'));
+  const offline = h.created.find(node => node.tagName === 'BUTTON' && node.textContent === h.window.i18n.t('capability.offlineImport'));
+  assert(install && !install.hidden); assert(offline && !offline.hidden);
+  await h.created.find(node => node.tagName === 'BUTTON' && node.textContent === h.window.i18n.t('common.cancel')).onclick();
+  assert.equal(await pending, false); assert.equal(h.window.ReadMDCapabilities.canManagePacks(), true); assert.equal(count(h, 'download'), 0);
+});
+
+test('unrelated desktop capability errors retain their reason without disabling supported installation', async () => {
+  const h = harness({ language: 'en', status: async () => ({ ok: false, error_code: 'capability_install_failed', reason: 'space_admission_namespace' }) });
+  await assert.rejects(h.window.ReadMDCapabilities.request({ action: 'status', id: 'fonts' }), error => error.message === 'capability_install_failed' && error.reason === 'space_admission_namespace');
+  assert.equal(h.window.ReadMDCapabilities.canManagePacks(), true);
 });

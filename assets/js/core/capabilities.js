@@ -3,14 +3,21 @@
    Installing adds an engine to the user's profile, never to a document folder. */
 (function(){
   const t=(key,params)=>window.i18n.t(key,params);
-  let active=null;
-  function failure(error){const code=error?.message,key='error.'+code,result=Error(typeof code==='string'&&/^[a-z_0-9]+$/.test(code)&&t(key)!==key?code:'capability_install_failed');result.retryable=Boolean(error?.retryable||error instanceof TypeError||error instanceof SyntaxError);return result;}
+  let active=null,managedMutationUnsupported=false;
+  const mutationReason='managed_mutation_unsupported',unavailableCode='capability_install_unavailable';
+  const packMutations=new Set(['install','uninstall','repair','download','import','upload_start','upload_finish','uninstall_start']);
+  // The mobile host currently permits verified resource reads, not managed
+  // package writes. This policy never supplies an installed/ready status.
+  const canManagePacks=()=>window.READMD_MOBILE!==true&&!managedMutationUnsupported;
+  const unavailable=()=>Object.assign(Error(unavailableCode),{reason:mutationReason});
+  function failure(error){const code=error?.message,key='error.'+code,result=Error(code===unavailableCode||typeof code==='string'&&/^[a-z_0-9]+$/.test(code)&&t(key)!==key?code:'capability_install_failed');if(typeof error?.reason==='string'&&/^[a-z_0-9]+$/.test(error.reason))result.reason=error.reason;result.retryable=Boolean(error?.retryable||error instanceof TypeError||error instanceof SyntaxError);return result;}
   const catalogEntries = new Map();
   function translated(key) {
     if (!key) return '';
     const value = t(key);
     return value && value !== key ? value : '';
   }
+  const installUnavailableMessage=()=>translated('error.'+unavailableCode)||'Installing or removing capability packs is not supported on this device yet.';
   function label(value) {
     const entry = typeof value === 'string' ? catalogEntries.get(value) || {id:value} : value;
     return translated(entry.labelKey) || entry.name || translated('capability.' + entry.id + '.name') || entry.id;
@@ -19,12 +26,18 @@
     return translated(entry.descriptionKey) || entry.description || '';
   }
   async function request(body) {
+    if(packMutations.has(body.action)&&!canManagePacks())throw unavailable();
     try {
       const r = await apiFetch('/api/capabilities/packs', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
       });
       const data = await r.json();
-      if (!r.ok || !data.ok) throw Error(data.error_code || 'capability_install_failed');
+      if (!r.ok || !data.ok) {
+        const error=Error(data.error_code||'capability_install_failed');
+        if(typeof data.reason==='string'&&/^[a-z_0-9]+$/.test(data.reason))error.reason=data.reason;
+        if(error.reason===mutationReason){managedMutationUnsupported=true;throw unavailable();}
+        throw error;
+      }
       if (body.action === 'catalog' && Array.isArray(data.packs)) {
         catalogEntries.clear();
         for (const entry of data.packs) catalogEntries.set(entry.id, entry);
@@ -44,6 +57,7 @@
     for(;;){onProgress(d);if(d.phase==='ready'||d.phase==='removed')return d;if(d.phase==='cancelled')throw Error('cancelled');if(d.phase==='error')throw Error(d.error_code||'capability_install_failed');await sleep(250);d=await retryNetwork(()=>request({action:'download_status',job:d.job}));}
   }
   async function uninstall(id,hooks={}){
+    if(!canManagePacks())throw unavailable();
     const started=await request({action:'uninstall_start',id});
     hooks.onJob?.(started.job,()=>request({action:'cancel_download',job:started.job}));
     const done=await settle(started,hooks.onProgress);
@@ -53,6 +67,7 @@
     return done.result;
   }
   async function upload(file,id='',hooks={}){
+    if(!canManagePacks())throw unavailable();
     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>2*1024*1024*1024)throw Error('capability_pack_invalid');
     const prefix=new Uint8Array(await file.slice(0,12).arrayBuffer()),stream=prefix.length===12&&new TextDecoder().decode(prefix.slice(0,8))==='RMDPKG2\n';
     if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
@@ -85,7 +100,8 @@
   function ready(id){if(id==='pdfium'||id==='ocr'){state.modules[id==='pdfium'?'pdf_editor':'ocr']='ready';updateModuleUi();}window.dispatchEvent(new CustomEvent('readmd:capability-installed',{detail:{id}}));}
   async function ensure(id){
     if(active)return active.id===id?active.promise:false;
-    try{const status=await request({action:'status',id});if(status.ready||status.installed)return true;if(status.busy){showToast(t('error.'+(status.busy_code||'capability_install_busy')));return false;}}catch(_){/* catalog explains an unavailable platform */}
+    try{const status=await request({action:'status',id});if(status.ready||status.installed)return true;if(status.busy){showToast(t('error.'+(status.busy_code||'capability_install_busy')));return false;}}catch(error){if(error.message===unavailableCode){showToast(installUnavailableMessage());return false;}/* catalog explains an unavailable platform */}
+    if(!canManagePacks()){showToast(installUnavailableMessage());return false;}
     let entry;
     try{entry=(await request({action:'catalog'})).packs.find(p=>p.id===id&&p.available);}catch(_){showToast(t('error.capability_catalog_invalid'));return false;}
     if(!entry){showToast(t('error.capability_pack_unavailable'));return false;}
@@ -108,7 +124,7 @@
     let busy=false,job=null,finished=false,cancelRequested=false,abortUpload=null;
     function finish(value){if(finished)return;finished=true;window.ReadMDModal.close(modal);window.ReadMDModal.setGuard(modal.id,null);modal.remove();active=null;if(value)ready(id);resolve(value);}
     function working(value){busy=value;install.disabled=value;offline.disabled=value;progress.hidden=!value;modal.dataset.modalEsc=value?'off':'on';if(value){cancelRequested=false;abortUpload=null;progress.removeAttribute('value');status.textContent=t('plugin.installing');}cancel.disabled=false;}
-    function failed(error){if(finished)return;if(error.message==='cancelled'){finish(false);return;}working(false);job=null;status.textContent=t('error.'+failure(error).message);install.textContent=t('plugin.retry');}
+    function failed(error){if(finished)return;if(error.message==='cancelled'){finish(false);return;}if(error.message===unavailableCode){showToast(installUnavailableMessage());finish(false);return;}working(false);job=null;status.textContent=t('error.'+failure(error).message);install.textContent=t('plugin.retry');}
     window.ReadMDModal.setGuard(modal.id,()=>{if(busy)return false;finish(false);return false;});
     cancel.onclick=async()=>{
       if(!busy){finish(false);return;}
@@ -155,5 +171,5 @@
       :needsFonts(content+JSON.stringify(options||{}));
     return !required||await ensure('fonts');
   }
-  window.ReadMDCapabilities={ensure,request,size,upload,uninstall,ensurePublication,label,description};
+  window.ReadMDCapabilities={ensure,request,size,upload,uninstall,ensurePublication,label,description,canManagePacks,installUnavailableMessage};
 })();
