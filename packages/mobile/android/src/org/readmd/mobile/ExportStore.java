@@ -1,6 +1,7 @@
 package org.readmd.mobile;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
@@ -16,6 +17,7 @@ import java.util.function.BooleanSupplier;
 
 /** One bounded private export snapshot, never a path supplied by JavaScript. */
 final class ExportStore implements AutoCloseable {
+    interface StandaloneCheck { void verify(byte[] source) throws IOException; }
     static final long MAX_BYTES = 32L * 1024 * 1024;
     static final int CHUNK_BYTES = 32 * 1024;
     static final int MAX_ENCODED_CHUNK = ((CHUNK_BYTES + 2) / 3) * 4;
@@ -76,6 +78,30 @@ final class ExportStore implements AutoCloseable {
             throw new IOException("另存数据未完整传输");
         }
         output.close(); output = null; sealedDigest = digest.digest(); sealed = true;
+    }
+
+    /** A bare Markdown/TXT artifact cannot transport relative image files.
+     * Inspect only this sealed native snapshot, never a JS path or current editor.
+     * HTML/PDF are self-contained artifacts and do not use this Markdown gate. */
+    void requireStandalone(StandaloneCheck check, BooleanSupplier permitted) throws IOException {
+        if (!sealed) throw new IOException("另存数据未完整传输");
+        String type = mimeType(name);
+        if ("application/pdf".equals(type) || "text/html".equals(type)) return;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        MessageDigest actual = sha256();
+        try (InputStream input = Files.newInputStream(partial)) {
+            byte[] buffer = new byte[CHUNK_BYTES]; long total = 0;
+            for (int length; (length = input.read(buffer)) != -1;) {
+                if (!permitted.getAsBoolean()) throw new IOException("另存任务已取消");
+                total += length;
+                if (total > expected) throw new IOException("另存数据大小不符");
+                actual.update(buffer, 0, length); captured.write(buffer, 0, length);
+            }
+            if (!permitted.getAsBoolean() || total != expected || !MessageDigest.isEqual(actual.digest(), sealedDigest))
+                throw new IOException("另存数据核验失败");
+        }
+        check.verify(captured.toByteArray());
+        if (!permitted.getAsBoolean()) throw new IOException("另存任务已取消");
     }
 
     void copyTo(OutputStream target, BooleanSupplier permitted) throws IOException {

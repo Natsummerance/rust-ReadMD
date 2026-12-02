@@ -1,6 +1,7 @@
 #ifndef READMD_KERNEL_H
 #define READMD_KERNEL_H
 #include <stdint.h>
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -22,6 +23,18 @@ void readmd_kernel_stop(void);
 int32_t readmd_kernel_verify_provider_save(const char *document_id,
                                          const char *operation_id,
                                          const char *path);
+
+/* Synchronous byte-only directory-import helpers. No path authorization,
+   filesystem IO or network access. Source bytes keep their original encoding;
+   name is a UTF-8 display filename. A nonzero callback result cancels. The
+   callback/context remain valid on the calling thread until return only.
+   Returned NUL-terminated UTF-8 JSON is owned; free via readmd_kernel_free. */
+typedef int32_t (*readmd_import_cancel)(void *context);
+char *readmd_kernel_import_references(const uint8_t *source, size_t length,
+                                     readmd_import_cancel cancel, void *context);
+char *readmd_kernel_check_import_image(const uint8_t *name, size_t name_length,
+                                      const uint8_t *source, size_t length,
+                                      readmd_import_cancel cancel, void *context);
 
 #ifdef __cplusplus
 }

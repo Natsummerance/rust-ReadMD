@@ -112,6 +112,106 @@ pub fn image_references(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     source_image_references(text).map(|images| images.into_iter().map(|(range, url, _)| (range, url)).collect()).unwrap_or_default()
 }
 
+/// Pure directory-import discovery, not file access or a staged-save permit.
+/// Unlike the compatibility API above, malformed owned syntax, uncertain HTML,
+/// budget exhaustion and cancellation remain errors. Reference definitions,
+/// code exclusion and BOM handling use the existing Markdown parser.
+pub(crate) fn import_image_references(text: &str) -> Result<Vec<String>, String> {
+    use pulldown_cmark::TagEnd;
+    const LIMIT: usize = 4096;
+    if crate::speech::cancelled() { return Err("cancelled".into()); }
+    let (events, owned_edges): (Box<dyn Iterator<Item = _>>, std::collections::HashSet<_>) =
+        if crate::publication_inline_text::has_owned_syntax(text) {
+            let model = crate::publication_inline_text::get(text).map_err(str::to_owned)?;
+            let events = crate::publication_inline_text::markdown_events(text).map_err(str::to_owned)?;
+            let edges = model.nodes.into_iter().flat_map(|node| [node.opening, node.closing].into_iter().flatten())
+                .map(|range| (range.start, range.end)).collect();
+            (Box::new(events.into_iter()), edges)
+        } else { (Box::new(asset_events(text)), std::collections::HashSet::new()) };
+    let mut references = Vec::new();
+    let mut html = Vec::new();
+    let mut block = None::<String>;
+    let mut images = 0usize;
+    let mut count = 0usize;
+    for (event, range) in events {
+        if crate::speech::cancelled() { return Err("cancelled".into()); }
+        count += 1;
+        if count > 262_144 || references.len() > LIMIT { return Err("import_reference_budget".into()); }
+        match event {
+            Event::Start(Tag::HtmlBlock) => block = Some(String::new()),
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some(raw) = block.take() { import_html_images(&raw, &mut html, &mut references)?; }
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                if images > 0 { continue; }
+                if owned_edges.contains(&(range.start, range.end)) { continue; }
+                if let Some(block) = block.as_mut() { block.push_str(&raw); }
+                else { import_html_images(&raw, &mut html, &mut references)?; }
+            }
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                if dest_url.len() > 32_768 { return Err("import_reference_budget".into()); }
+                if images == 0 && !html.iter().any(|name| import_html_opaque(name)) { references.push(dest_url.into_string()); }
+                images += 1;
+            }
+            Event::End(TagEnd::Image) => images = images.saturating_sub(1),
+            _ => (),
+        }
+    }
+    if let Some(raw) = block { import_html_images(&raw, &mut html, &mut references)?; }
+    if references.len() > LIMIT { return Err("import_reference_budget".into()); }
+    Ok(references)
+}
+
+fn import_html_opaque(name: &str) -> bool {
+    matches!(name, "script" | "style" | "textarea" | "title" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext" | "noscript" | "svg")
+}
+fn import_html_images(raw: &str, scopes: &mut Vec<String>, references: &mut Vec<String>) -> Result<(), String> {
+    use quick_xml::{events::Event as HtmlEvent, Reader};
+    let void = |name: &str| matches!(name, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr");
+    let mut reader = Reader::from_str(raw);
+    reader.config_mut().check_end_names = false;
+    reader.config_mut().allow_unmatched_ends = true;
+    loop {
+        if crate::speech::cancelled() { return Err("cancelled".into()); }
+        match reader.read_event().map_err(|_| "import_html_invalid".to_owned())? {
+            HtmlEvent::Start(tag) | HtmlEvent::Empty(tag) => {
+                let name = tag.name().as_ref().to_ascii_lowercase();
+                // Actual img children remain visible in ordinary HTML
+                // containers. Only raw-text/blocked contexts suppress them.
+                let hidden = scopes.iter().any(|tag| import_html_opaque(tag));
+                let mut seen = std::collections::HashSet::new();
+                let mut src = None;
+                for (index, attribute) in tag.html_attributes().enumerate() {
+                    if index >= 128 { return Err("import_reference_budget".into()); }
+                    let attribute = attribute.map_err(|_| "import_html_invalid".to_owned())?;
+                    if attribute.key.as_ref().len() > 128 || attribute.value.len() > 32_768 { return Err("import_reference_budget".into()); }
+                    let key = attribute.key.as_ref().to_ascii_lowercase();
+                    if !seen.insert(key.clone()) { return Err("import_html_invalid".into()); }
+                    if name == "img" && key == "src" { src = Some(crate::headless_renderer::decode_entities(&attribute.value)); }
+                    if !hidden && matches!(name.as_str(), "img" | "source") && key == "srcset" && !attribute.value.is_empty() {
+                        return Err("import_html_invalid".into());
+                    }
+                }
+                if name == "img" && !hidden {
+                    references.push(src.ok_or_else(|| "import_html_invalid".to_owned())?);
+                    if references.len() > 4096 { return Err("import_reference_budget".into()); }
+                }
+                if !void(&name) {
+                    if scopes.len() >= 128 { return Err("import_reference_budget".into()); }
+                    scopes.push(name);
+                }
+            }
+            HtmlEvent::End(tag) => {
+                let name = tag.name().as_ref().to_ascii_lowercase();
+                if let Some(at) = scopes.iter().rposition(|tag| tag == &name) { scopes.truncate(at); }
+            }
+            HtmlEvent::Eof => break,
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 /// Resolve only explicitly referenced local images; never enumerate the
 /// source document's parent or grant it as a workspace root.
 pub(crate) fn local_handles(text: &str, base: &Path) -> Vec<AssetHandle> {

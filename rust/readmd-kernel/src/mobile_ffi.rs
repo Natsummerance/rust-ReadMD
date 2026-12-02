@@ -5,6 +5,8 @@ use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use serde_json::json;
+#[path = "mobile_import_resources.rs"]
+mod mobile_import_resources;
 struct MobileRuntime {
     app: Arc<crate::App>,
     _server: crate::server::EmbeddedServer,
@@ -82,8 +84,55 @@ pub unsafe extern "C" fn readmd_kernel_verify_provider_save(
         i32::from(crate::server::verify_provider_save_for_native(&runtime.app, document_id, operation_id, Path::new(path)))
     }).unwrap_or(0)
 }
+
+pub type ImportCancel = Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> i32>;
+
+unsafe fn import_bytes<'a>(data: *const u8, length: usize, limit: usize) -> Result<&'a [u8], mobile_import_resources::Error> {
+    if length > limit || length > isize::MAX as usize { return Err(mobile_import_resources::Error::Budget); }
+    if length == 0 { return Ok(&[]); }
+    if data.is_null() { return Err(mobile_import_resources::Error::AnalysisFailed); }
+    Ok(unsafe { std::slice::from_raw_parts(data, length) })
+}
+fn import_reply(cancel: ImportCancel, context: *mut std::ffi::c_void,
+    run: impl FnOnce() -> Result<serde_json::Value, mobile_import_resources::Error>) -> *mut c_char {
+    let context = context as usize;
+    let previous_cancel = crate::speech::cancellation_check();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Synchronous only. The native callback also checks its owner thread
+        // before touching JNIEnv; no callback or borrowed bytes survive return.
+        crate::speech::with_cancel(Arc::new(move || previous_cancel() || cancel.is_some_and(|callback| unsafe { callback(context as *mut std::ffi::c_void) != 0 })), run)
+    }));
+    let value = match result {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => json!({"ok":false,"error_code":error.code()}),
+        Err(_) => json!({"ok":false,"error_code":"directory_import_analysis_failed"}),
+    };
+    CString::new(value.to_string()).expect("JSON escapes NUL").into_raw()
+}
+
+/// Pure byte analysis. Never starts a kernel or grants filesystem access.
 /// # Safety
-/// pointer is null, or an unfreed value returned by readmd_kernel_start.
+/// Nonempty buffers must be readable for their lengths during this call. A
+/// callback/context must be valid for synchronous calls on this same thread.
+/// Release the returned UTF-8 JSON with readmd_kernel_free.
+#[no_mangle]
+pub unsafe extern "C" fn readmd_kernel_import_references(source: *const u8, length: usize,
+    cancel: ImportCancel, context: *mut std::ffi::c_void) -> *mut c_char {
+    import_reply(cancel, context, || mobile_import_resources::references(unsafe { import_bytes(source, length, mobile_import_resources::MAX_SOURCE)? }))
+}
+
+/// Pure validation of the supplied image bytes and UTF-8 display filename.
+/// # Safety
+/// Buffer, cancellation and ownership requirements match import_references.
+#[no_mangle]
+pub unsafe extern "C" fn readmd_kernel_check_import_image(name: *const u8, name_length: usize,
+    source: *const u8, length: usize, cancel: ImportCancel, context: *mut std::ffi::c_void) -> *mut c_char {
+    import_reply(cancel, context, || mobile_import_resources::check_image(
+        unsafe { import_bytes(name, name_length, mobile_import_resources::MAX_NAME)? },
+        unsafe { import_bytes(source, length, mobile_import_resources::MAX_IMAGE)? }))
+}
+/// # Safety
+/// pointer is null, or an unfreed JSON value returned by this module's C ABI.
 #[no_mangle]
 pub unsafe extern "C" fn readmd_kernel_free(pointer: *mut c_char) {
     if !pointer.is_null() { drop(unsafe { CString::from_raw(pointer) }); }

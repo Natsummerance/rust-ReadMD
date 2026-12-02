@@ -34,7 +34,12 @@ public final class ExportStoreCheck {
             byte[] content = "# 中文另存\r\n\n草稿 📝\n".getBytes(StandardCharsets.UTF_8);
             try (ExportStore store = new ExportStore(directory, "中文笔记.MD", content.length)) {
                 rejects(() -> store.copyTo(new ByteArrayOutputStream(), () -> true), "unsealed snapshot cannot be written");
+                rejects(() -> store.requireStandalone(source -> {}, () -> true), "unsealed content cannot be inspected as a completed export");
                 store.append(0, encode(content)); store.seal(1);
+                store.requireStandalone(source -> check(Arrays.equals(source, content), "gate inspects exact sealed BOM/newline bytes"), () -> true);
+                rejects(() -> store.requireStandalone(source -> { throw new IOException("export_relative_images_not_supported"); }, () -> true), "relative-resource refusal propagates before picker");
+                rejects(() -> store.requireStandalone(source -> { throw new IOException("directory_import_analysis_failed"); }, () -> true), "parser failure is not treated as zero images");
+                rejects(() -> store.requireStandalone(source -> { throw new AssertionError("cancel must precede analysis"); }, () -> false), "canceled snapshot does not reach parser");
                 ByteArrayOutputStream output = new ByteArrayOutputStream();
                 store.copyTo(output, () -> true);
                 check(Arrays.equals(content, output.toByteArray()), "UTF-8 bytes and line endings survive export");
@@ -60,11 +65,18 @@ public final class ExportStoreCheck {
             byte[] pdf = "%PDF-1.7\n\u0000\u00ff\n%%EOF".getBytes(StandardCharsets.ISO_8859_1);
             try (ExportStore store = new ExportStore(directory, "报告.pdf", pdf.length)) {
                 store.append(0, encode(pdf)); store.seal(1);
+                store.requireStandalone(source -> { throw new AssertionError("PDF is not Markdown"); }, () -> true);
+                check(true, "PDF artifact bypasses bare Markdown resource gate");
                 ByteArrayOutputStream result = new ByteArrayOutputStream();
                 store.copyTo(result, () -> true);
                 store.verify(new ByteArrayInputStream(result.toByteArray()), () -> true);
                 check(Arrays.equals(pdf, result.toByteArray()), "binary PDF bytes are copied and verified unchanged");
                 rejects(() -> store.verify(new ByteArrayInputStream(Arrays.copyOf(pdf, pdf.length - 1)), () -> true), "truncated PDF cannot be acknowledged");
+            }
+            for (String name : new String[] {"完整.html", "complete.htm"}) try (ExportStore store = new ExportStore(directory, name, content.length)) {
+                store.append(0, encode(content)); store.seal(1);
+                store.requireStandalone(source -> { throw new AssertionError("HTML is already a standalone artifact"); }, () -> true);
+                check(true, "HTML/HTM artifact bypasses Markdown gate");
             }
             for (String name : new String[]{"../escape.md", "a/b.md", "a\\b.md", ".hidden.md", "evil.exe", "a.md\u0000", null}) {
                 rejects(() -> ExportStore.checkedName(name), "unsafe export name rejected");

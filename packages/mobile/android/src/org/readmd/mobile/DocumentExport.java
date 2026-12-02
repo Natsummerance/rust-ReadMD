@@ -11,6 +11,7 @@ import android.webkit.WebMessagePort;
 import android.webkit.WebView;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -171,9 +172,23 @@ final class DocumentExport {
                 task.saveRequest = request; task.ioBusy = true; arm(task, UPLOAD_TIMEOUT);
                 worker.execute(() -> {
                     try {
-                        if (!task.cancelled) task.snapshot.seal(chunks);
+                        if (!task.cancelled) {
+                            task.snapshot.seal(chunks);
+                            task.snapshot.requireStandalone(source -> {
+                                try {
+                                    JSONObject checked = ReadMDApp.checkedImportReply(NativeKernel.importReferencesJson(source));
+                                    JSONArray images = checked.getJSONArray("relative_images");
+                                    if (images.length() != 0) throw new IOException("export_relative_images_not_supported");
+                                } catch (JSONException invalid) { throw new IOException("directory_import_analysis_failed"); }
+                            }, () -> !task.cancelled);
+                        }
                         main.post(() -> showPicker(task));
-                    } catch (Exception error) { main.post(() -> fail(task, task.saveRequest, "另存数据不完整；草稿仍保留")); }
+                    } catch (Exception | LinkageError error) {
+                        String failureMessage = "export_relative_images_not_supported".equals(error.getMessage())
+                                ? words("普通 Markdown/TXT 副本无法携带相对图片，请改导出 HTML 或 PDF。原件和草稿仍保留。", "A plain Markdown/TXT copy cannot include relative image files. Export HTML or PDF instead. Originals and drafts are retained.")
+                                : words("无法核验另存内容；原件和草稿仍保留。", "The export contents could not be verified. Originals and drafts are retained.");
+                        main.post(() -> fail(task, task.saveRequest, failureMessage));
+                    }
                 });
             } else throw new IOException("invalid_export_action");
         } catch (Exception error) {
@@ -266,6 +281,10 @@ final class DocumentExport {
         try { for (int at = 0; at < pairs.length; at += 2) value.put((String)pairs[at], pairs[at + 1]); }
         catch (JSONException impossible) { throw new IllegalStateException(impossible); }
         return value;
+    }
+
+    private static String words(String chinese, String english) {
+        return "zh".equals(java.util.Locale.getDefault().getLanguage()) ? chinese : english;
     }
 
     private static long integer(JSONObject value, String key, long max) throws Exception {

@@ -17,18 +17,69 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import org.json.JSONArray;
 
 /** The process owns one kernel. Activity recreation does not restart its server. */
 public final class ReadMDApp extends Application {
     final ExecutorService worker = Executors.newSingleThreadExecutor();
+    final DirectoryImport.IO directoryIO = new DirectoryImport.IO("ReadMD-folder-reader");
+    final DirectoryImport.IO directoryCancel = new DirectoryImport.IO("ReadMD-folder-cancel");
     private Session session;
+    private OriginRegistry originRegistry;
 
-    private OriginRegistry origins() {
-        return new OriginRegistry(new File(getNoBackupFilesDir(), "document-origins-v1.bin").toPath(),
+    private synchronized OriginRegistry origins() {
+        // All app threads share the registry's existing synchronized boundary.
+        if (originRegistry == null) originRegistry = new OriginRegistry(new File(getNoBackupFilesDir(), "document-origins-v1.bin").toPath(),
                 new File(getFilesDir(), "readmd/documents/imports").toPath(), AndroidOriginIdentity::snapshot);
+        return originRegistry;
     }
 
     boolean isRegisteredCopy(String path) { return origins().isRegisteredCopy(path); }
+
+    private Path importsDirectory() { return new File(getFilesDir(), "readmd/documents/imports").toPath(); }
+
+    static JSONObject checkedImportReply(String encoded) throws IOException {
+        try {
+            if (encoded == null || encoded.length() > 256 * 1024) throw DirectoryImport.failure("directory_import_analysis_failed");
+            JSONObject value = new JSONObject(encoded);
+            if (!value.optBoolean("ok")) {
+                String code = value.optString("error_code", "directory_import_analysis_failed");
+                throw DirectoryImport.failure(code.matches("directory_import_[a-z_]+") ? code : "directory_import_analysis_failed");
+            }
+            return value;
+        } catch (org.json.JSONException failure) { throw DirectoryImport.failure("directory_import_analysis_failed"); }
+    }
+    DirectoryImport.Result importDirectoryDocument(AndroidDocumentTree tree, List<String> path, String documentId,
+                                                   BooleanSupplier permitted) throws IOException {
+        DirectoryImport.Resources resources = new DirectoryImport.Resources() {
+            @Override public DirectoryImport.Analysis analyze(byte[] source) throws IOException {
+                try {
+                    JSONObject value = checkedImportReply(NativeKernel.importReferencesJson(source));
+                    JSONArray items = value.getJSONArray("relative_images");
+                    if (items.length() > DirectoryImport.MAX_IMAGES) throw DirectoryImport.failure("directory_import_budget");
+                    List<DirectoryImport.Reference> refs = new ArrayList<>();
+                    for (int at = 0; at < items.length(); at++) {
+                        JSONArray parts = items.getJSONArray(at); List<String> components = new ArrayList<>();
+                        if (parts.length() == 0 || parts.length() > DirectoryImport.MAX_DEPTH) throw DirectoryImport.failure("directory_import_scope");
+                        for (int i = 0; i < parts.length(); i++) components.add(parts.getString(i));
+                        refs.add(new DirectoryImport.Reference(components));
+                    }
+                    return new DirectoryImport.Analysis(refs, value.getInt("remote_images"));
+                } catch (org.json.JSONException failure) { throw DirectoryImport.failure("directory_import_analysis_failed"); }
+            }
+            @Override public void validateImage(String name, byte[] source) throws IOException {
+                checkedImportReply(NativeKernel.checkImportImageJson(name, source));
+            }
+        };
+        return DirectoryImport.importDocument(tree, new ArrayList<>(path), documentId, importsDirectory(), origins(), resources, permitted);
+    }
+    DirectoryImport.RecoveryCursor retainedDirectoryImports() throws IOException { return new DirectoryImport.RecoveryCursor(importsDirectory()); }
+    DirectoryImport.RecoveryPage retainedDirectoryImports(DirectoryImport.RecoveryCursor cursor, BooleanSupplier permitted) throws IOException {
+        return cursor.next(origins(), permitted);
+    }
 
     static final class Session {
         final String url;
