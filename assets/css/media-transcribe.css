@@ -73,3 +73,15 @@
 #media-progress, #media-status, #media-storage-status { margin: 0; }
 #media-progress:empty, #media-status:empty, #media-storage-status:empty { display: none; }
 #media-progress, #media-storage-status { color: var(--color-fg-muted); }
+
+.media-transcribe-file:has(#media-filename:empty):has(#media-clear-draft.hidden) {
+  justify-content: center; min-height: clamp(120px, 22dvh, 220px);
+  background: var(--ui-well); border-radius: var(--ui-control-radius); gap: 0;
+}
+#media-transcribe-modal #media-choose {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--touch-target); background: var(--bg2); border: 1px solid var(--border);
+}
+#media-transcribe-modal #media-choose:hover { color: var(--accent); border-color: var(--ui-ring); }
+#media-choose svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+.media-transcribe-box > .media-transcribe-actions:not(:has(button:not(.hidden))) { display: none; }

@@ -26,9 +26,11 @@
 
 .search-result:hover { background: var(--color-hover); }
 .search-result[aria-current] {
-  border-color: var(--color-accent-soft);
-  background: var(--color-accent-soft);
+  border-color: transparent;
+  box-shadow: inset 3px 0 var(--accent);
+  background: var(--ui-tint);
 }
+[dir="rtl"] .search-result[aria-current] { box-shadow: inset -3px 0 var(--accent); }
 .search-result:focus-visible { outline-offset: -2px; }
 
 .search-result-context {
@@ -40,8 +42,8 @@
 }
 
 .search-result-context mark {
-  padding: 0;
-  border-radius: 2px;
+  padding: 0 2px;
+  border-radius: 4px;
   background: var(--rd-hit, var(--color-accent-soft));
   color: inherit;
   font-weight: var(--weight-semibold);

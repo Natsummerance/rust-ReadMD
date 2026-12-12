@@ -4,13 +4,17 @@
    time after startup, to keep the welcome screen light.  Until they are in,
    a freshly rendered article stays invisible so it never flashes unstyled. */
 .rd-article.rd-pending { visibility: hidden; }
-.restore-unavailable { max-width:var(--line-width);margin:var(--space-8) auto;padding:var(--space-6);overflow-wrap:anywhere; }
+.restore-unavailable {
+  background: var(--ui-well); border-radius: var(--ui-panel-radius); color: var(--fg);
+  max-width:var(--line-width);margin:var(--space-8) auto;padding:var(--space-6);overflow-wrap:anywhere; }
 .restore-unavailable .modal-actions { justify-content:flex-start;flex-wrap:wrap; }
 .restore-unavailable .tb-btn { min-width:44px;min-height:44px; }
 
-#content.is-office-preview { background:var(--color-surface-sunken); }
+#content.is-office-preview { background:var(--ui-well); }
 .office-preview { min-height:100%;display:flex;flex-direction:column;align-items:center;gap:var(--space-4);padding:0 var(--space-4) var(--space-6);box-sizing:border-box; }
-.office-preview-status { margin:var(--space-4);overflow-wrap:anywhere; }
+.office-preview-status {
+  background:var(--bg2); border-radius:var(--ui-control-radius); padding:var(--space-3) var(--space-4);
+  color:var(--fg2); margin:var(--space-4);overflow-wrap:anywhere; }
 .office-preview-page { display:block;width:auto;height:auto;max-width:100%;background:var(--export-layout-paper);box-shadow:var(--shadow-2); }
 .office-preview-page[hidden], .office-preview-status[hidden] { display:none; }
 

@@ -413,6 +413,77 @@ globalThis.ReadMDExportHtmlLayout = (() => {
 
 ;
 'use strict';
+// Shared by the desktop shell, transient tools and the deferred command palette.
+window.ReadMDIcon = (() => {
+  /* ---------- icons (24px grid, stroked) ---------- */
+  const ICONS = {
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    save: '<path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
+    pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    clipboard: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/>',
+    home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',
+    convert: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
+    globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.7 2.5 14.3 0 17M12 3.5c-2.5 2.7-2.5 14.3 0 17"/>',
+    scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8"/>',
+    export: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/>',
+    play: '<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M10.5 8.5l4 2.5-4 2.5zM9 21h6"/>',
+    share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 10.8l7.4-3.6M8.3 13.2l7.4 3.6"/>',
+    sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+    zen: '<path d="M8 4H5a1 1 0 0 0-1 1v3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>',
+    zoomIn: '<path d="M4 18l4.5-12L13 18M5.7 14h5.6M17 8v6M14 11h6"/>',
+    zoomOut: '<path d="M4 18l4.5-12L13 18M5.7 14h5.6M14 11h6"/>',
+    zoomReset: '<path d="M4 18l4.5-12L13 18M5.7 14h5.6"/><circle cx="17.5" cy="11" r="2.5"/>',
+    book: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/>',
+    graph: '<circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.4 7.5l7.2.4M7.2 9.2l3.6 6.6M16.8 10.2l-3.6 5.8"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    wrench: '<path d="M14.5 5.5a4 4 0 0 0 5 5L12 18a2.1 2.1 0 0 1-3-3z"/><path d="M4 20l5-5"/>',
+    theme: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>',
+    sun: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>',
+    paper: '<path d="M6 3.5h9l3 3v14H6z"/><path d="M9 10h6M9 13.5h6M9 17h4"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+    bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>',
+    italic: '<path d="M10 5h8M6 19h8M14 5l-4 14"/>',
+    heading: '<path d="M6 5v14M17 5v14M6 12h11"/>',
+    code: '<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>',
+    table: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
+    sigma: '<path d="M17 5H7l6 7-6 7h10"/>',
+    columns: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/>',
+    rows: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 12h17"/>',
+    eyeOff: '<path d="M4 4l16 16M10.6 6.1A9 9 0 0 1 21 12a13 13 0 0 1-2.2 2.9M6.3 7.4A12.7 12.7 0 0 0 3 12s3.5 6 9 6a8.6 8.6 0 0 0 3.7-.8"/>',
+    sparkle: '<path d="M12 3.5l1.7 4.6 4.8 1.4-4.8 1.5L12 15.5l-1.7-4.5-4.8-1.5 4.8-1.4z"/><path d="M18.5 14.5l.8 2 2.2.7-2.2.7-.8 2.1-.8-2.1-2.2-.7 2.2-.7z"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
+    history: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l3 2"/>',
+    puzzle: '<path d="M10 4h4v2.5a1.5 1.5 0 0 0 3 0V4h3v6h-2.5a1.5 1.5 0 0 0 0 3H20v7h-6v-2.5a1.5 1.5 0 0 0-3 0V20H4v-6h2.5a1.5 1.5 0 0 0 0-3H4V4z"/>',
+    language: '<path d="M4 6h9M8.5 4v2M6 6c.5 3 3 5.5 6 6.5M11 6c-.6 3-3 6-7 7.5M13 20l3.5-8 3.5 8M14.2 17.5h4.6"/>',
+    paw: '<circle cx="7" cy="10" r="1.8"/><circle cx="11" cy="6.5" r="1.8"/><circle cx="15.5" cy="7" r="1.8"/><circle cx="18.5" cy="11" r="1.8"/><path d="M8.5 17.5c0-2.5 2-5 4-5s4.5 2.5 4.5 5-2 2.5-4.2 1.7c-1.4-.5-2.2-.5-3.4.2-1 .5-.9-.4-.9-1.9z"/>',
+    pin: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>',
+    power: '<path d="M12 3.5v8M7.2 6.5a7 7 0 1 0 9.6 0"/>',
+    update: '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>',
+    brush: '<path d="M19 4l-8.5 8.5M14 4.5l5.5 5.5M9.5 13.5c-2 0-3.5 1.5-3.5 3.5 0 1.3-.7 2-2 2.5 3 1 7 .5 7.5-3z"/>',
+    keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M17 14H7"/>',
+    command: '<path d="M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z"/>',
+    tab: '<rect x="3.5" y="6" width="17" height="13" rx="2"/><path d="M3.5 10h7V6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="M4 17l5-4 3 2 4-5 5 6"/>',
+    audio: '<path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h9a1 1 0 0 1 1 1v1"/>',
+    trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  };
+  const svg = name => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ICONS.arrow}</svg>`;
+
+  return svg;
+})();
+
+;
+'use strict';
 
 /*
  * Modal layer manager.
@@ -718,6 +789,70 @@ globalThis.ReadMDExportHtmlLayout = (() => {
     closeTop,
   };
   if (typeof window !== 'undefined') window.ReadMDModal = api;
+})();
+
+;
+'use strict';
+
+// Modal lifetime and focus remain with ReadMDModal. Decorate only app-owned
+// headers, outside translated text nodes and never inside a document preview.
+(() => {
+  for (const control of document.querySelectorAll('button.command-icon[data-ui-icon]')) {
+    control.innerHTML = window.ReadMDIcon(control.dataset.uiIcon);
+  }
+  const symbols = new Map(Object.entries({
+    'ai-settings': 'gear', 'ai-history': 'clock', 'pet-settings': 'paw', history: 'clock',
+    'document-history': 'history', img: 'image', formula: 'sigma', tpl: 'book',
+    'skill-create': 'sparkle', share: 'share', fix: 'wrench', export: 'export',
+    convert: 'convert', plugin: 'puzzle', update: 'update', lang: 'language', table: 'table',
+    'style-custom': 'brush', 'code-chunk': 'code', diagram: 'graph', 'doc-import': 'link',
+    frontmatter: 'paper', 'media-transcribe': 'audio', 'publication-style': 'brush',
+    'document-refactor': 'link', 'diagram-repair': 'wrench', 'openapi-review': 'code',
+    'conversion-fidelity': 'paper', 'export-preview': 'paper', 'capability-install': 'puzzle', ink: 'pen',
+  }));
+  window.addEventListener('readmd:modal-opened', ({ detail }) => {
+    const id = detail?.id;
+    const symbol = id && symbols.get(id.replace(/-modal$/, ''));
+    if (!symbol) return;
+    const root = document.getElementById(id);
+    if (id === 'img-modal') {
+      const hint = root?.querySelector('#img-hint');
+      if (hint && !hint.querySelector('svg')) hint.insertAdjacentHTML('afterbegin', window.ReadMDIcon('image'));
+    }
+    const panel = root?.firstElementChild;
+    if (!panel) return;
+    let head = panel.querySelector(':scope > :is(.export-head,.modal-header,.fix-header,.ink-head)');
+    // Short forms have only a title. Keep the original labelled element,
+    // including its id, instead of replacing its contents or event handlers.
+    if (!head && panel.matches('.capability-install-box,.document-refactor-box,.publication-style-box')) {
+      const heading = panel.querySelector(':scope > h2');
+      if (!heading || panel.querySelector(':scope > .dialog-heading')) return;
+      head = document.createElement('header');
+      heading.before(head);
+      head.append(heading);
+    }
+    if (!head || head.querySelector('.dialog-symbol')) return;
+    const title = head.querySelector(':scope > :is(h2,h3,div)');
+    if (!title) return;
+    head.classList.add('dialog-heading');
+    const icon = document.createElement('span');
+    icon.className = 'dialog-symbol';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = window.ReadMDIcon(symbol);
+    title.before(icon);
+    const close = head.querySelector('button:is([id$="-close"], [id$="-close-x"], .modal-close, [data-modal-close])');
+    if (close && !close.querySelector('svg') &&
+        (close.dataset.i18n === 'toolbar.close' || /^[×✕✖✗x]$/i.test(close.textContent.trim()))) {
+      // A later language change must update the label, not replace the icon.
+      if (close.dataset.i18n === 'toolbar.close') delete close.dataset.i18n;
+      close.dataset.i18nAria ||= 'toolbar.close';
+      close.dataset.i18nTitle ||= 'toolbar.close';
+      close.setAttribute('aria-label', close.getAttribute('aria-label') || i18n.t(close.dataset.i18nAria));
+      close.title ||= i18n.t(close.dataset.i18nTitle);
+      close.innerHTML = window.ReadMDIcon('close');
+    }
+    if (close?.querySelector('svg') && !close.textContent.trim()) close.classList.add('dialog-dismiss');
+  });
 })();
 
 ;
@@ -25105,9 +25240,10 @@ async function loadAiModels() {
     return;
   }
   const btn = $('ai-models-btn');
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = _t('toast.fetchingModels') || '';
   const status = $('ai-conn-status');
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  if (status) status.textContent = _t('toast.fetchingModels') || '';
   try {
     const r = await apiFetch('/api/ai/models', {
       method: 'POST',
@@ -25133,7 +25269,7 @@ async function loadAiModels() {
     showToast((_t('toast.fetchModelsFail') || '') + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = old;
+    btn.removeAttribute('aria-busy');
   }
 }
 
@@ -26742,7 +26878,7 @@ window.ReadMDDiagramRepair = (() => {
     const modal = document.createElement('div'); modal.id = 'document-history-modal';
     modal.className = 'modal-overlay hidden'; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', 'document-history-title');
-    modal.innerHTML = '<div class="modal-box document-history-box"><div class="modal-header"><h2 id="document-history-title"></h2><button id="document-history-close" type="button" class="tb-btn" data-modal-close>×</button></div><p id="document-history-policy" class="hint"></p><div id="document-history-status" role="status" aria-live="polite"></div><div id="document-history-list" class="document-history-list"></div><div class="modal-actions"><button id="document-history-refresh" class="tb-btn" type="button"></button></div></div>';
+    modal.innerHTML = '<div class="modal-box document-history-box"><div class="modal-header"><h2 id="document-history-title"></h2><button id="document-history-close" type="button" class="tb-btn" data-modal-close>×</button></div><details class="history-policy"><summary id="document-history-info"></summary><p id="document-history-policy" class="hint"></p></details><div id="document-history-status" role="status" aria-live="polite"></div><div id="document-history-list" class="document-history-list"></div><div class="modal-actions"><button id="document-history-refresh" class="tb-btn" type="button"></button></div></div>';
     document.body.appendChild(modal);
     $('document-history-close').onclick = () => modal.classList.add('hidden');
     $('document-history-refresh').onclick = refresh;
@@ -26818,6 +26954,7 @@ window.ReadMDDiagramRepair = (() => {
   async function open() {
     ensureModal();
     $('document-history-title').textContent = t('storage.history');
+    $('document-history-info').textContent = t('pm.details');
     $('document-history-policy').textContent = t('storage.policy')+' '+t('storage.mathPolicy',{count:32,size:'512 KiB'});
     $('document-history-close').setAttribute('aria-label', t('common.close'));
     $('document-history-refresh').textContent = t('storage.refresh');
@@ -28163,11 +28300,13 @@ async function startPluginUninstall(id, name) {
       <section class="modal-dialog media-transcribe-box">
         <header class="modal-header">
           <h3 id="media-title" data-i18n="convert.av"></h3>
-          <button id="media-close" type="button" class="tb-btn" data-modal-close data-i18n="toolbar.close"></button>
+          <button id="media-close" type="button" class="tb-btn icon" data-modal-close data-i18n-aria="toolbar.close" data-i18n-title="toolbar.close">${window.ReadMDIcon('close')}</button>
         </header>
         <div class="media-transcribe-body">
           <div class="media-transcribe-file">
-            <button id="media-choose" type="button" class="tb-btn" data-modal-initial data-i18n="export.openFile"></button>
+            <button id="media-choose" type="button" class="tb-btn" data-modal-initial>
+              ${window.ReadMDIcon('folder')}<span data-i18n="export.openFile"></span>
+            </button>
             <span id="media-filename"></span>
             <button id="media-clear-draft" type="button" class="tb-btn hidden" data-i18n="storage.delete"></button>
           </div>
@@ -30328,11 +30467,34 @@ function petPreviewSource(slug) {
   if (!slug || slug === 'hermes') return '/assets/pet/hermes-sprite.png';
   return `/api/pets/thumb?slug=${encodeURIComponent(slug)}`;
 }
+// Private thumbnails need the same request headers as the gallery. Never
+// put credentials in CSS, a URL or the browser image cache.
+async function loadPetArtwork(src) {
+  let objectUrl;
+  try {
+    if (src.startsWith('/api/pets/thumb?')) {
+      const response = await apiFetch(src);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      if (!/^image\/(?:png|webp)$/i.test(blob.type)) return null;
+      objectUrl = URL.createObjectURL(blob);
+    }
+    const image = new Image();
+    image.src = objectUrl || src;
+    await image.decode();
+    return image;
+  } catch (_) { return null; }
+  finally { if (objectUrl) URL.revokeObjectURL(objectUrl); }
+}
 function paintPetPreview(element, slug = '', row = 0, frame = 0) {
   if (!element || element.closest('.hidden')) return;
   const src = petPreviewSource(slug);
   const request = Symbol();
   petPreviewRequests.set(element, request);
+  if (element.dataset.petPreviewSource !== src) {
+    element.style.backgroundImage = '';
+    element.classList.remove('pet-authored-preview');
+  }
   element.dataset.petPreviewSource = src;
   if (slug === 'bongocat') {
     element.classList.remove('is-sprite-anim', 'is-sprite-avatar');
@@ -30341,17 +30503,15 @@ function paintPetPreview(element, slug = '', row = 0, frame = 0) {
     return;
   }
   element.classList.remove('is-bongocat-preview');
-  if (!element.classList.contains('pet-authored-preview')) element.style.backgroundImage = `url("${src}")`;
+  if (!element.classList.contains('pet-authored-preview')) element.style.backgroundImage = '';
   let loading = petPreviewImages.get(src);
   if (!loading) {
     if (petPreviewImages.size >= 12) petPreviewImages.delete(petPreviewImages.keys().next().value);
-    loading = new Promise(resolve => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => resolve(null);
-      image.src = src;
-    });
+    loading = loadPetArtwork(src);
     petPreviewImages.set(src, loading);
+    loading.then(image => {
+      if (!image && petPreviewImages.get(src) === loading) petPreviewImages.delete(src);
+    });
   }
   loading.then(image => {
     if (!image || petPreviewRequests.get(element) !== request) return;
@@ -36393,8 +36553,8 @@ async function applyReadyUpdate() {
 (function () {
   const VERSION = (document.documentElement && document.documentElement.dataset.version) || '';
   const q = VERSION ? '?v=' + encodeURIComponent(VERSION) : '';
-  const JS = '/assets/js/shell/shell-deferred.js' + q + (q ? '&' : '?') + 'rev=af991352560b';
-  const CSS = '/assets/css/shell-deferred.css' + q + (q ? '&' : '?') + 'rev=6f8b634c4fee';
+  const JS = '/assets/js/shell/shell-deferred.js' + q + (q ? '&' : '?') + 'rev=8c620ea9e7e4';
+  const CSS = '/assets/css/shell-deferred.css' + q + (q ? '&' : '?') + 'rev=35a6a58a0822';
   let cssPending = null;
   let pending = null;
 

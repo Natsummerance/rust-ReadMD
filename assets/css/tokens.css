@@ -124,6 +124,13 @@ body[data-theme="sepia"] {
   --color-pressed: color-mix(in srgb, var(--fg) 10%, transparent);
   --color-selected: color-mix(in srgb, var(--fg) 8%, transparent);
   --color-separator: var(--border);
+  --ui-well: color-mix(in srgb, var(--bg3) 54%, var(--bg2));
+  --ui-tint: color-mix(in srgb, var(--accent-soft) 66%, var(--bg2));
+  --ui-ring: color-mix(in srgb, var(--accent) 24%, transparent);
+  --ui-scrim: color-mix(in srgb, var(--overlay) 76%, transparent);
+  --ui-panel-inset: clamp(var(--space-4), 2vw, var(--space-6));
+  --ui-control-radius: 10px;
+  --ui-panel-radius: 18px;
   --color-kbd-bg: color-mix(in srgb, var(--fg) 5%, var(--bg2));
   --color-kbd-border: var(--border2);
   --color-highlight: rgba(255, 255, 255, .7);

@@ -128,7 +128,7 @@
     const modal = document.createElement('div'); modal.id = 'document-history-modal';
     modal.className = 'modal-overlay hidden'; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', 'document-history-title');
-    modal.innerHTML = '<div class="modal-box document-history-box"><div class="modal-header"><h2 id="document-history-title"></h2><button id="document-history-close" type="button" class="tb-btn" data-modal-close>×</button></div><p id="document-history-policy" class="hint"></p><div id="document-history-status" role="status" aria-live="polite"></div><div id="document-history-list" class="document-history-list"></div><div class="modal-actions"><button id="document-history-refresh" class="tb-btn" type="button"></button></div></div>';
+    modal.innerHTML = '<div class="modal-box document-history-box"><div class="modal-header"><h2 id="document-history-title"></h2><button id="document-history-close" type="button" class="tb-btn" data-modal-close>×</button></div><details class="history-policy"><summary id="document-history-info"></summary><p id="document-history-policy" class="hint"></p></details><div id="document-history-status" role="status" aria-live="polite"></div><div id="document-history-list" class="document-history-list"></div><div class="modal-actions"><button id="document-history-refresh" class="tb-btn" type="button"></button></div></div>';
     document.body.appendChild(modal);
     $('document-history-close').onclick = () => modal.classList.add('hidden');
     $('document-history-refresh').onclick = refresh;
@@ -204,6 +204,7 @@
   async function open() {
     ensureModal();
     $('document-history-title').textContent = t('storage.history');
+    $('document-history-info').textContent = t('pm.details');
     $('document-history-policy').textContent = t('storage.policy')+' '+t('storage.mathPolicy',{count:32,size:'512 KiB'});
     $('document-history-close').setAttribute('aria-label', t('common.close'));
     $('document-history-refresh').textContent = t('storage.refresh');

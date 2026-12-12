@@ -85,11 +85,13 @@
       <section class="modal-dialog media-transcribe-box">
         <header class="modal-header">
           <h3 id="media-title" data-i18n="convert.av"></h3>
-          <button id="media-close" type="button" class="tb-btn" data-modal-close data-i18n="toolbar.close"></button>
+          <button id="media-close" type="button" class="tb-btn icon" data-modal-close data-i18n-aria="toolbar.close" data-i18n-title="toolbar.close">${window.ReadMDIcon('close')}</button>
         </header>
         <div class="media-transcribe-body">
           <div class="media-transcribe-file">
-            <button id="media-choose" type="button" class="tb-btn" data-modal-initial data-i18n="export.openFile"></button>
+            <button id="media-choose" type="button" class="tb-btn" data-modal-initial>
+              ${window.ReadMDIcon('folder')}<span data-i18n="export.openFile"></span>
+            </button>
             <span id="media-filename"></span>
             <button id="media-clear-draft" type="button" class="tb-btn hidden" data-i18n="storage.delete"></button>
           </div>

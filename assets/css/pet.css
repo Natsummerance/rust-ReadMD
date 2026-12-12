@@ -20,10 +20,10 @@
 }
 #pet-settings-box.pet-workbench .pet-preview-stage {
   min-width: 0;
-  background: transparent;
-  border-radius: 0;
-  border-inline-end: 1px solid var(--color-separator);
-  padding: var(--space-3) var(--space-4) var(--space-2) 0;
+  background: linear-gradient(155deg, var(--ui-tint), var(--ui-well) 62%);
+  border: 0;
+  border-radius: var(--ui-panel-radius);
+  padding: var(--space-4);
   padding-inline: 0 var(--space-4);
 }
 #pet-settings-box .pet-preview-aura { min-height: 108px; height: 108px; }
@@ -124,8 +124,8 @@
 #pet-settings-box .pet-character-card:hover { background: var(--color-hover); }
 #pet-settings-box .pet-character-card[aria-pressed="true"] {
   color: var(--accent);
-  background: var(--color-selected);
-  border-color: var(--color-border-strong);
+  background: var(--ui-tint);
+  border-color: var(--ui-ring);
 }
 #pet-settings-box .pet-character-card:disabled { cursor: wait; }
 #pet-settings-box .pet-card-art {

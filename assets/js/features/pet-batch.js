@@ -941,11 +941,34 @@ function petPreviewSource(slug) {
   if (!slug || slug === 'hermes') return '/assets/pet/hermes-sprite.png';
   return `/api/pets/thumb?slug=${encodeURIComponent(slug)}`;
 }
+// Private thumbnails need the same request headers as the gallery. Never
+// put credentials in CSS, a URL or the browser image cache.
+async function loadPetArtwork(src) {
+  let objectUrl;
+  try {
+    if (src.startsWith('/api/pets/thumb?')) {
+      const response = await apiFetch(src);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      if (!/^image\/(?:png|webp)$/i.test(blob.type)) return null;
+      objectUrl = URL.createObjectURL(blob);
+    }
+    const image = new Image();
+    image.src = objectUrl || src;
+    await image.decode();
+    return image;
+  } catch (_) { return null; }
+  finally { if (objectUrl) URL.revokeObjectURL(objectUrl); }
+}
 function paintPetPreview(element, slug = '', row = 0, frame = 0) {
   if (!element || element.closest('.hidden')) return;
   const src = petPreviewSource(slug);
   const request = Symbol();
   petPreviewRequests.set(element, request);
+  if (element.dataset.petPreviewSource !== src) {
+    element.style.backgroundImage = '';
+    element.classList.remove('pet-authored-preview');
+  }
   element.dataset.petPreviewSource = src;
   if (slug === 'bongocat') {
     element.classList.remove('is-sprite-anim', 'is-sprite-avatar');
@@ -954,17 +977,15 @@ function paintPetPreview(element, slug = '', row = 0, frame = 0) {
     return;
   }
   element.classList.remove('is-bongocat-preview');
-  if (!element.classList.contains('pet-authored-preview')) element.style.backgroundImage = `url("${src}")`;
+  if (!element.classList.contains('pet-authored-preview')) element.style.backgroundImage = '';
   let loading = petPreviewImages.get(src);
   if (!loading) {
     if (petPreviewImages.size >= 12) petPreviewImages.delete(petPreviewImages.keys().next().value);
-    loading = new Promise(resolve => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => resolve(null);
-      image.src = src;
-    });
+    loading = loadPetArtwork(src);
     petPreviewImages.set(src, loading);
+    loading.then(image => {
+      if (!image && petPreviewImages.get(src) === loading) petPreviewImages.delete(src);
+    });
   }
   loading.then(image => {
     if (!image || petPreviewRequests.get(element) !== request) return;

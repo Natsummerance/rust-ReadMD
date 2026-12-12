@@ -72,3 +72,69 @@
 #ai-output .ai-empty-state[data-scope="selection"] [data-starter] strong { flex: none; }
 #ai-output .ai-empty-state[data-scope="selection"] [data-starter] span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #rd-selection :is(.rd-select-confirm, .rd-select-remove:hover) { color: var(--danger); }
+
+/* A quiet reading companion. Keep the connection and composer usable when
+   the reader is resized, including the minimum 320px sidebar. */
+body #ai-panel .ai-head { min-height: 52px; padding-inline: var(--space-4) var(--space-2); }
+#ai-panel .ai-head-actions { gap: 0; flex: none; }
+body #ai-panel .ai-head-actions .tb-btn.icon, #ai-panel #ai-clear-ctx, #ai-panel #ai-run {
+  display: inline-grid; place-items: center; width: 44px; height: 44px;
+  min-width: 44px; margin: 0; padding: 0; border-radius: var(--ui-control-radius);
+}
+body #ai-panel .ai-head-left { flex: 1; gap: var(--space-2); }
+body #ai-panel .ai-head-title { flex: none; }
+#ai-panel #ai-model-summary { max-width: 40%; min-width: 0; background: var(--ui-well); }
+#ai-panel .ai-connection-summary { min-width: 0; }
+body #ai-panel .ai-context-strip {
+  gap: var(--space-2); padding-inline: var(--space-4); background: var(--ui-well);
+  border: 0; color: var(--fg2);
+}
+body #ai-panel .ai-context-dot { display: none; }
+body #ai-panel .ai-empty-state { width: min(100%, 440px); margin-inline: auto; text-align: start; gap: var(--space-4); }
+body #ai-panel .ai-empty-title { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
+body #ai-panel .ai-starter-grid { gap: var(--space-2); }
+body #ai-panel .ai-starter-grid button {
+  padding: 0 var(--space-3); border: 0; border-radius: var(--ui-control-radius);
+  gap: var(--space-2); min-height: 48px; background: var(--ui-well); color: var(--fg);
+}
+body #ai-panel .ai-starter-grid button:hover { background: var(--ui-tint); color: var(--accent); }
+body #ai-panel .ai-starter-grid button strong { font-weight: var(--weight-medium); }
+#ai-panel .composer-skill-bar .skill-select { border: 0; border-radius: var(--radius-s); background-color: var(--ui-well); }
+body #ai-panel .composer-skill-bar { padding: var(--space-2) var(--space-3) 0; }
+body #ai-panel .composer-skill-bar .skill-manage-btn { min-width: 44px; min-height: 44px; }
+body #ai-panel #ai-prompt { padding: var(--space-2) var(--space-4); min-height: 72px; line-height: 1.6; }
+body #ai-panel .composer-toolbar { padding: var(--space-1) var(--space-3) var(--space-3) var(--space-4); }
+#ai-panel #ai-run { border-radius: var(--radius-full); }
+#ai-panel #ai-run svg { width: 17px; height: 17px; }
+#ai-panel #ai-run span { display: none; }
+#ai-panel #ai-clear-ctx:hover { color: var(--accent); background: var(--ui-tint); }
+#ai-panel #ai-output .ai-bubble-user { border-radius: var(--radius-l); }
+#ai-panel #ai-output .ai-bubble-action { color: var(--fg2); }
+#ai-panel .ai-head { container: assistant-head / inline-size; }
+@container assistant-head (max-width: 460px) {
+  #ai-panel #ai-model-summary { display: none; }
+  #ai-panel .ai-head-title > span { display: none; }
+}
+@container assistant-head (max-width: 335px) {
+  #ai-panel .ai-head-title { display: none; }
+}
+
+/* Account and history sheets share the assistant's input and row spacing. */
+#ai-settings-box .ai-settings-body { padding: var(--space-1); }
+#ai-settings-box .conn-field .conn-inline { gap: var(--space-1); }
+#ai-settings-box .conn-grid .conn-field > label { font-size: var(--text-sm); }
+#ai-settings-box .conn-grid :is(.reading-preference,.conn-advanced) {
+  grid-column: 1 / -1; margin: 0; border-block-start: 1px solid var(--border);
+}
+#ai-settings-box .conn-advanced > summary { display: list-item; padding-block: var(--space-3); }
+#ai-settings-box .conn-advanced-grid { padding-inline: var(--space-1); }
+#ai-settings-box .reading-preference { display: flex; align-items: center; gap: var(--space-2); padding-block-start: var(--space-2); }
+#ai-settings-box .conn-actions #ai-conn-status { flex: 1 1 180px; min-width: 0; font-size: var(--text-sm); }
+#ai-history-box #ai-history-list { background: var(--bg2); border: 0; min-height: 124px; }
+#ai-history-box #ai-history-list .empty { border: 0; padding-block: var(--space-10); background: var(--ui-well); border-radius: var(--radius-m); }
+#ai-history-box .ai-history-actions { padding-block-start: var(--space-2); border-top: 1px solid var(--border); }
+#ai-history-box #ai-history-clear { margin-inline-start: auto; color: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  #ai-models-btn[aria-busy="true"] svg { animation: readmd-loading-spin 1.1s linear infinite; }
+}

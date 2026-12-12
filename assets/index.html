@@ -9,22 +9,22 @@
 <meta name="readmd-startup-probe" content="0">
 <title>ReadMD</title>
 <link rel="icon" type="image/x-icon" href="/assets/readmd.ico">
-<link rel="stylesheet" href="/assets/css/tokens.css?v=0.0.7&amp;rev=c063dff98561">
+<link rel="stylesheet" href="/assets/css/tokens.css?v=0.0.7&amp;rev=cfaa0758c762">
 <link rel="stylesheet" href="/assets/style.css?v=0.0.7&amp;rev=8f124c61bd40">
 <link rel="stylesheet" href="/assets/workspace-ui.css?v=0.0.7&amp;rev=66638534d6c1">
-<link rel="stylesheet" href="/assets/skill-workbench.css?v=0.0.7">
-<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.7&amp;rev=cf88b0bddb9c">
-<link rel="stylesheet" href="/assets/css/search.css?v=0.0.7&amp;rev=5801fb85b072">
-<link rel="stylesheet" href="/assets/css/reader.css?v=0.0.7&amp;rev=8edc842011e8">
+<link rel="stylesheet" href="/assets/skill-workbench.css?v=0.0.7&amp;rev=64f1d7bd2a89">
+<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.7&amp;rev=fd477a9eaadf">
+<link rel="stylesheet" href="/assets/css/search.css?v=0.0.7&amp;rev=fab7df06cacb">
+<link rel="stylesheet" href="/assets/css/reader.css?v=0.0.7&amp;rev=48179f242b0b">
 <link rel="stylesheet" href="/assets/css/table-geometry.css?v=0.0.7&amp;rev=4bafe13c5e4b">
 <link rel="stylesheet" href="/assets/css/ink.css?v=0.0.7&amp;rev=52c1fc909fcf">
-<link rel="stylesheet" href="/assets/css/editor.css?v=0.0.7&amp;rev=c3ae7dc90fea">
-<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.7&amp;rev=37ad376c5e7a">
-<link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.7&amp;rev=243fc19b55e0">
-<link rel="stylesheet" href="/assets/css/panels.css?v=0.0.7&amp;rev=0b242bd9ff27">
-<link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.7&amp;rev=ea847710f6e4">
+<link rel="stylesheet" href="/assets/css/editor.css?v=0.0.7&amp;rev=79eaf986e9d3">
+<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.7&amp;rev=d5a89a449981">
+<link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.7&amp;rev=42e2e27ca9b9">
+<link rel="stylesheet" href="/assets/css/panels.css?v=0.0.7&amp;rev=75abeb077d1a">
+<link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.7&amp;rev=301d282ecce5">
 <link rel="stylesheet" href="/assets/css/export-html-layouts.css?v=0.0.7&amp;rev=3855e6269c0b">
-<link rel="stylesheet" href="/assets/css/pet.css?v=0.0.7&amp;rev=0b6fd7527793">
+<link rel="stylesheet" href="/assets/css/pet.css?v=0.0.7&amp;rev=2c2798538f58">
 </head>
 <body class="shell-single-chrome">
 <header id="app-titlebar" class="app-titlebar">
@@ -34,7 +34,7 @@
         <button id="btn-toc" aria-controls="side" aria-expanded="false" class="tb-btn icon" title="侧栏" aria-label="侧栏" data-i18n-title="shell.sidebar" data-i18n-aria="shell.sidebar">
       <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/></svg>
     </button>
-        <button id="btn-edit" class="tb-btn icon" title="编辑当前 Markdown (Ctrl+E)" aria-label="编辑" data-i18n-title="toolbar.edit" data-i18n-aria="toolbar.edit" disabled>
+        <button id="btn-edit" data-shortcut="Ctrl+E" class="tb-btn icon" title="编辑当前 Markdown (Ctrl+E)" aria-label="编辑" data-i18n-title="toolbar.edit" data-i18n-aria="toolbar.edit" disabled>
       <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>
     </button>
         <button id="btn-zen" class="tb-btn icon" title="禅模式 (F11)" aria-label="禅模式" aria-pressed="false" data-i18n-title="toolbar.zen" data-i18n-aria="toolbar.zen">
@@ -53,7 +53,7 @@
         <button id="doc-tabs-new" class="tb-btn icon" type="button" title="新建文档" aria-label="新建文档" data-i18n-title="menu.new" data-i18n-aria="menu.new"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <span id="window-title" hidden></span>
       </div>
-      <div class="tb-group tb-right"><button id="btn-ai" class="tb-btn icon accent" title="AI 助手 (Ctrl+Shift+A)" aria-label="AI 助手" data-i18n-title="toolbar.ai" data-i18n-aria="toolbar.ai">
+      <div class="tb-group tb-right"><button id="btn-ai" data-shortcut="Ctrl+Shift+A" class="tb-btn icon accent" title="AI 助手 (Ctrl+Shift+A)" aria-label="AI 助手" data-i18n-title="toolbar.ai" data-i18n-aria="toolbar.ai">
       <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4L12 3z"/><path d="M19 14l.9 2.3L22 17l-2.1.7L19 20l-.9-2.3L16 17l2.1-.7L19 14z"/></svg>
     </button></div>
     </div>
@@ -111,7 +111,7 @@
       <button id="tab-files" class="tb-btn icon" type="button" title="文件" aria-label="文件" data-i18n-title="sidebar.files" data-i18n-aria="sidebar.files" role="tab" aria-controls="side-files" aria-selected="false" data-side-view="files" tabindex="0"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h7l5 5v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm6 0v6h6M8 14h7m-7 3h7"/></svg></button>
       <button id="tab-toc" class="tb-btn icon" type="button" title="目录" aria-label="目录" data-i18n-title="tabs.toc" data-i18n-aria="tabs.toc" role="tab" aria-controls="side-toc" aria-selected="false" data-side-view="toc" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.1M4 12h.1M4 18h.1"/></svg></button>
       <button id="btn-recent" class="tb-btn icon" type="button" title="最近" aria-label="最近" data-i18n-title="app.recent" data-i18n-aria="app.recent" role="tab" aria-controls="side-recent" aria-selected="false" data-side-view="recent" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></button>
-      <button id="btn-search" class="tb-btn icon" type="button" title="搜索" aria-label="搜索" data-i18n-title="toolbar.search" data-i18n-aria="toolbar.search" role="tab" aria-controls="side-search" aria-selected="false" data-side-view="search" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg></button>
+      <button id="btn-search" data-shortcut="Ctrl+F" class="tb-btn icon" type="button" title="搜索" aria-label="搜索" data-i18n-title="toolbar.search" data-i18n-aria="toolbar.search" role="tab" aria-controls="side-search" aria-selected="false" data-side-view="search" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg></button>
       <button id="tab-conversion" class="tb-btn icon" type="button" title="转换" aria-label="转换" data-i18n-title="menu.convert" data-i18n-aria="menu.convert" role="tab" aria-controls="side-conversion" aria-selected="false" data-side-view="conversion" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg></button>
       <button id="tab-interaction" class="tb-btn icon" type="button" title="互动" aria-label="互动" data-i18n-title="menu.grpInteract" data-i18n-aria="menu.grpInteract" role="tab" aria-controls="side-interaction" aria-selected="false" data-side-view="interaction" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 4.5h-15A1.5 1.5 0 0 0 3 6v9a1.5 1.5 0 0 0 1.5 1.5H7v4l4.5-4h8A1.5 1.5 0 0 0 21 15V6a1.5 1.5 0 0 0-1.5-1.5Z"/><path d="M7 10.5h10"/></svg></button>
       <button id="tab-settings" class="tb-btn icon" type="button" title="设置" aria-label="设置" data-i18n-title="menu.grpSettings" data-i18n-aria="menu.grpSettings" role="tab" aria-controls="side-settings" aria-selected="false" data-side-view="settings" tabindex="-1"><svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 4v4m8 2v4m-6 2v4"/></svg></button>
@@ -304,10 +304,10 @@
             <button id="edit-view-ai-completion" class="view-option" role="menuitemcheckbox" aria-checked="false" data-i18n-title="editor.aiCompletionPrivacy"><span class="md-check" aria-hidden="true"></span><span data-i18n="editor.aiCompletion">AI 自动补全 · Tab 接受</span></button>
           </div>
         </div>
-        <button id="edit-undo" class="md-tool-btn icon" title="撤销 (Ctrl+Z)" aria-label="撤销" data-i18n-title="editor.undo" data-i18n-aria="editor.undo">
+        <button id="edit-undo" data-shortcut="Ctrl+Z" class="md-tool-btn icon" title="撤销 (Ctrl+Z)" aria-label="撤销" data-i18n-title="editor.undo" data-i18n-aria="editor.undo">
           <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
         </button>
-        <button id="edit-redo" class="md-tool-btn icon" title="重做 (Ctrl+Y)" aria-label="重做" data-i18n-title="editor.redo" data-i18n-aria="editor.redo">
+        <button id="edit-redo" data-shortcut="Ctrl+Y" class="md-tool-btn icon" title="重做 (Ctrl+Y)" aria-label="重做" data-i18n-title="editor.redo" data-i18n-aria="editor.redo">
           <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
         </button>
       </div>
@@ -318,15 +318,22 @@
     <main id="content" role="tabpanel" tabindex="-1" aria-label="当前文档" data-i18n-aria="reader.currentDoc">
       <div id="welcome">
         <div class="welcome-inner">
+          <div class="welcome-top">
           <header class="welcome-hero">
             <img class="welcome-mark" src="/assets/icon-256.png" width="44" height="44" alt="" aria-hidden="true" draggable="false">
             <h1 class="logo">Read<span>MD</span></h1>
-            <p class="welcome-sub" data-i18n="shell.welcome.tagline">安静、专注地阅读与书写 Markdown</p>
+            <p hidden class="welcome-sub" data-i18n="shell.welcome.tagline">安静、专注地阅读与书写 Markdown</p>
           </header>
+          <button type="button" class="welcome-search" data-action="palette" aria-haspopup="dialog">
+            <svg class="bb-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+            <span class="welcome-search-label" data-i18n="shell.welcome.search">搜索命令、文件与设置…</span>
+            <span class="welcome-search-keys" data-kbd="Mod+K" aria-hidden="true"></span>
+          </button>
+          </div>
           <div class="welcome-primary">
             <button id="w-open" class="big-btn welcome-cta is-primary" title="打开本地 Markdown 文件" data-i18n-title="toolbar.open">
               <svg class="bb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6z"/><path d="M14 3v6h6"/></svg>
-              <span data-i18n="app.open">打开 Markdown</span><span class="welcome-cta-keys" data-kbd="Mod+O" aria-hidden="true"></span>
+              <span data-i18n="export.openFile">打开文件</span><span class="welcome-cta-keys" data-kbd="Mod+O" aria-hidden="true"></span>
             </button>
             <button id="w-folder" class="big-btn welcome-cta" title="打开文件夹，浏览其中所有 Markdown" data-i18n-title="toolbar.openFolder">
               <svg class="bb-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>
@@ -337,12 +344,7 @@
               <span data-i18n="menu.new">新建文档</span><span class="welcome-cta-keys" data-kbd="Mod+N" aria-hidden="true"></span>
             </button>
           </div>
-          <button type="button" class="welcome-search" data-action="palette" aria-haspopup="dialog">
-            <svg class="bb-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
-            <span class="welcome-search-label" data-i18n="shell.welcome.search">搜索命令、文件与设置…</span>
-            <span class="welcome-search-keys" data-kbd="Mod+K" aria-hidden="true"></span>
-          </button>
-          <section class="welcome-section" aria-labelledby="welcome-start-title">
+          <section class="welcome-section welcome-tools" aria-labelledby="welcome-start-title">
             <h2 id="welcome-start-title" class="welcome-section-title" data-i18n="shell.welcome.start">快速开始</h2>
             <div class="welcome-btns">
               <button id="w-convert" class="big-btn welcome-card" title="万物转 MD" data-i18n-title="menu.convert">
@@ -370,6 +372,7 @@
             </div>
             <ul id="recent-list"></ul>
           </section>
+          <div class="welcome-tail">
           <div class="welcome-drop" aria-hidden="true">
             <svg class="bb-ic" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
             <span data-i18n="shell.welcome.drop">拖入 .md、.docx、.pdf 或图片即可打开</span>
@@ -378,6 +381,7 @@
             <button type="button" class="welcome-hint-btn" data-action="palette"><span data-kbd="Mod+K" aria-hidden="true"></span><span data-i18n="editor.command">命令面板</span></button>
             <button type="button" class="welcome-hint-btn" data-action="shortcuts"><kbd class="rm-kbd" aria-hidden="true">?</kbd><span data-i18n="shell.welcome.kbdShortcuts">键盘快捷键</span></button>
           </p>
+          </div>
         </div>
       </div>
 
@@ -522,7 +526,7 @@
               <span id="ai-usage">Token：—</span>
             </div>
             <div class="composer-toolbar-right">
-              <button id="ai-clear-ctx" class="new-chat-btn" title="开始一轮新对话" data-i18n="ai.newSession" data-i18n-title="ai.newSession">新对话</button>
+              <button id="ai-clear-ctx" class="command-icon new-chat-btn" title="开始一轮新对话" data-ui-icon="plus" data-i18n-title="ai.newSession" data-i18n-aria="ai.newSession"></button>
               <button id="ai-stop" class="new-chat-btn hidden" data-i18n="ai.stop" disabled>停止</button>
               <button id="ai-run" class="send-btn" title="发送 (Enter)" aria-label="发送" data-i18n-title="ai.send" data-i18n-aria="ai.send">
                 <span data-i18n="ai.send">发送</span>
@@ -712,7 +716,7 @@
           <label for="ai-model" data-i18n="ai.model">模型</label>
           <div class="conn-inline">
             <select id="ai-model" title="选择模型" data-i18n-title="ai.model"></select>
-            <button id="ai-models-btn" class="tb-btn" title="通过 API Key 获取可用模型列表" data-i18n="ai.fetchModels" data-i18n-title="ai.fetchModels">获取模型</button>
+            <button id="ai-models-btn" class="command-icon tb-btn" title="通过 API Key 获取可用模型列表" data-ui-icon="refresh" data-i18n-title="ai.fetchModels" data-i18n-aria="ai.fetchModels"></button>
           </div>
         </div>
         <div class="conn-field conn-field-wide">
@@ -727,7 +731,7 @@
             </button>
           </div>
         </div>
-        <label class="ai-sel checkbox-label"><input id="ai-reading-enabled" type="checkbox" checked> <span data-i18n="reading.tools">划词工具</span></label>
+        <label class="ai-sel checkbox-label reading-preference"><input id="ai-reading-enabled" type="checkbox" checked> <span data-i18n="reading.tools">划词工具</span></label>
         <details class="conn-advanced">
           <summary data-i18n="ai.advanced">高级参数</summary>
           <div class="conn-advanced-grid">
@@ -803,7 +807,7 @@
     </div>
     <input id="ai-history-search" type="search" placeholder="搜索历史会话..." data-i18n-placeholder="ai.searchHistory" aria-label="搜索会话历史" data-i18n-aria="ai.searchHistory">
     <div id="ai-history-list" class="ai-history-list"></div>
-    <div class="ai-history-actions"><button id="ai-history-copy" class="tb-btn" data-i18n="ai.copy">复制回答</button><button id="ai-history-export" class="tb-btn" data-i18n="ai.exportHistory">导出记录</button><button id="ai-history-clear" class="tb-btn" data-i18n="ai.clearHistory">清空历史</button></div>
+    <div class="ai-history-actions"><button id="ai-history-copy" class="command-icon tb-btn" data-ui-icon="copy" data-i18n-aria="ai.copy" data-i18n-title="ai.copy"></button><button id="ai-history-export" class="command-icon tb-btn" data-ui-icon="export" data-i18n-aria="ai.exportHistory" data-i18n-title="ai.exportHistory"></button><button id="ai-history-clear" class="tb-btn" data-i18n="ai.clearHistory">清空历史</button></div>
     <!-- 保留旧 ID，供自动化和旧调用兼容 -->
     <select id="ai-session" class="hidden" aria-hidden="true"></select>
     <button id="ai-save-session" class="hidden" tabindex="-1" data-i18n="ai.save">存</button><button id="ai-del-session" class="hidden" tabindex="-1" data-i18n="ai.delete">删</button>
@@ -822,7 +826,7 @@
     </div>
     <ul id="history-list" class="recent-list"></ul>
     <div class="url-actions">
-      <button id="history-clear" class="tb-btn" data-i18n="app.clearRecent">清空记录</button>
+      <button id="history-clear" class="command-icon tb-btn" data-ui-icon="trash" data-i18n-aria="app.clearRecent" data-i18n-title="app.clearRecent"></button>
     </div>
   </div>
 </div>
@@ -895,7 +899,7 @@
     </div>
     <div class="tpl-toolbar-actions">
       <input id="tpl-search" type="search" placeholder="搜索模板..." aria-label="搜索模板" data-i18n-placeholder="tpl.searchPlaceholder" data-i18n-aria="tpl.searchPlaceholder">
-      <button id="tpl-import-btn" class="tb-btn" title="支持导入 .md / .json 格式的提示词模板文件" data-i18n-title="tpl.importHint" aria-expanded="false" aria-controls="tpl-import-menu">
+      <button id="tpl-import-btn" data-i18n-aria="tpl.importMd" class="tb-btn" title="支持导入 .md / .json 格式的提示词模板文件" data-i18n-title="tpl.importHint" aria-expanded="false" aria-controls="tpl-import-menu">
         <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span data-i18n="tpl.importMd">导入模板 (.md)</span>
       </button>
@@ -925,7 +929,7 @@
         </div>
         <div id="tpl-github-preview" class="tpl-github-preview" role="list" aria-live="polite"></div>
       </div>
-      <button id="tpl-export-btn" class="tb-btn" title="将全部模板导出为 .json 备份" data-i18n-title="tpl.exportHint">
+      <button id="tpl-export-btn" data-i18n-aria="tpl.exportJson" class="tb-btn" title="将全部模板导出为 .json 备份" data-i18n-title="tpl.exportHint">
         <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         <span data-i18n="tpl.exportJson">导出模板</span>
       </button>
@@ -948,10 +952,10 @@
     <div class="url-actions tpl-actions-groups">
       <div class="tpl-action-group" role="group" aria-labelledby="tpl-grp-content-lbl">
         <span id="tpl-grp-content-lbl" class="tpl-action-label" data-i18n="tpl.groupContent">内容</span>
-        <button id="tpl-new" class="tb-btn" data-i18n="ai.newSession">新建</button>
-        <button id="tpl-edit" class="tb-btn" data-i18n="toolbar.edit">编辑</button>
-        <button id="tpl-copy" class="tb-btn" data-i18n="editor.copy">复制</button>
-        <button id="tpl-del" class="tb-btn" data-i18n="tpl.delete">删除</button>
+        <button id="tpl-new" class="command-icon tb-btn" data-ui-icon="plus" data-i18n-aria="menu.new" data-i18n-title="menu.new"></button>
+        <button id="tpl-edit" class="command-icon tb-btn" data-ui-icon="pen" data-i18n-aria="toolbar.edit" data-i18n-title="toolbar.edit"></button>
+        <button id="tpl-copy" class="command-icon tb-btn" data-ui-icon="copy" data-i18n-aria="editor.copy" data-i18n-title="editor.copy"></button>
+        <button id="tpl-del" class="command-icon tb-btn" data-ui-icon="trash" data-i18n-aria="tpl.delete" data-i18n-title="tpl.delete"></button>
       </div>
       <div class="tpl-action-group" role="group" aria-labelledby="tpl-grp-life-lbl">
         <span id="tpl-grp-life-lbl" class="tpl-action-label" data-i18n="tpl.groupLifecycle">保存与发布</span>
@@ -961,7 +965,7 @@
       </div>
       <div class="tpl-action-group" role="group" aria-labelledby="tpl-grp-export-lbl">
         <span id="tpl-grp-export-lbl" class="tpl-action-label" data-i18n="tpl.groupExport">导出</span>
-        <button id="tpl-export-one" class="tb-btn" data-i18n="tpl.exportOne">导出此 Skill</button>
+        <button id="tpl-export-one" class="command-icon tb-btn" data-ui-icon="export" data-i18n-aria="tpl.exportOne" data-i18n-title="tpl.exportOne"></button>
       </div>
       <button id="tpl-close-btn" class="tb-btn tpl-close-btn" data-i18n="toolbar.close">关闭</button>
     </div>
@@ -1480,8 +1484,6 @@
         </div>
       </div>
 
-      <div class="update-options">
-      </div>
     </div>
     <div class="update-foot">
       <button id="btn-update-browser" class="tb-btn" data-i18n="update.viewOnBrowser">在浏览器中打开</button>
@@ -1731,7 +1733,7 @@
       <button id="frontmatter-modal-close" class="modal-close" aria-label="关闭" data-i18n-aria="toolbar.close">✕</button>
     </div>
     <div class="panel-scroll-body">
-      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;" data-i18n="editor.frontmatterModalDesc">在文档顶部插入标准 YAML Frontmatter，用于配置文档标题、作者、Reveal.js 演示主题及全局样式。</p>
+      <p class="metadata-hint" data-i18n="editor.frontmatterModalDesc">在文档顶部插入标准 YAML Frontmatter，用于配置文档标题、作者、Reveal.js 演示主题及全局样式。</p>
       <div class="modal-form-group">
         <label for="fm-input-title" data-i18n="editor.frontmatterTitle">文档标题：</label>
         <input id="fm-input-title" type="text" class="modal-input" placeholder="我的演说 / 报告文档" data-i18n-placeholder="presentation.titlePlaceholder">
@@ -1782,7 +1784,7 @@
   </div>
 </div>
 
-<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=34df921faf20"></script>
+<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=bd8b04161540"></script>
 <script defer src="/assets/js/platform/harmony.js?v=0.0.5"></script>
 </body>
 </html>

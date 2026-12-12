@@ -134,3 +134,43 @@
   padding-bottom: 20px;
   margin-top: 18px;
 }
+
+/* Templates: the list and readable instructions take the space, with a
+   single action strip. Native button labels remain available on focus. */
+#tpl-box { width: min(900px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); gap: var(--space-3); }
+#tpl-box .tpl-toolbar-actions { display: flex; gap: var(--space-2); align-items: center; margin: 0; min-width: 0; }
+#tpl-box #tpl-search { flex: 1 1 120px; min-width: 0; }
+#tpl-box :is(#tpl-import-btn, #tpl-export-btn) { width: 44px; height: 44px; padding: 0; justify-content: center; }
+#tpl-box :is(#tpl-import-btn, #tpl-export-btn) > span { display: none; }
+#tpl-box .tpl-layout { min-height: 0; flex: 1 1 auto; gap: var(--space-4); height: min(50dvh, 450px); }
+#tpl-box .tpl-list { background: var(--ui-well); border: none; padding: var(--space-1); border-radius: var(--ui-control-radius); }
+#tpl-box .tpl-list li {
+  display: flex; align-items: center; min-height: 44px; border: 0; margin: 0; padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s); font-size: var(--text-sm); overflow-wrap: anywhere;
+}
+#tpl-box .tpl-list li.tpl-group-header { color: var(--fg2); font-size: var(--text-xs); }
+#tpl-box .tpl-list li:is(.active,.selected,[aria-selected="true"]) { color: var(--accent); background: var(--bg2); box-shadow: var(--shadow-1); }
+#tpl-box .tpl-form { min-width: 0; }
+#tpl-box .tpl-skill-overview h4 { font-size: var(--text-lg); overflow-wrap: anywhere; }
+#tpl-box .tpl-skill-instructions { background: var(--ui-well); border: 0; border-radius: var(--ui-control-radius); padding: var(--space-4); line-height: 1.7; }
+#tpl-box .tpl-skill-fact { background: var(--ui-tint); color: var(--accent); border: 0; border-radius: var(--radius-s); }
+#tpl-box .tpl-actions-groups { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-block-start: var(--space-2); margin: 0; border-top: 1px solid var(--border); }
+#tpl-box .tpl-action-group { display: flex; gap: var(--space-1); border: 0; background: transparent; padding: 0; }
+#tpl-box .tpl-action-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+#tpl-box #tpl-close-btn { margin-inline-start: auto; }
+#tpl-box > .fix-note { flex: none; overflow: auto; max-height: 12dvh; white-space: normal; font-size: var(--text-xs); color: var(--fg2); margin: 0; line-height: 1.55; }
+#skill-create-modal .skill-create-guide { background: var(--ui-well); border: 0; border-radius: var(--radius-l); }
+#skill-create-modal .skill-guide-mark { color: var(--accent); background: var(--ui-tint); box-shadow: none; }
+@media (max-width: 640px) {
+  #tpl-box { padding: var(--space-3); overflow: auto; }
+  #tpl-box .tpl-layout { flex-direction: column; flex: none; min-height: 340px; }
+  #tpl-box .tpl-list { width: auto; flex: 0 0 116px; }
+  #tpl-box .tpl-toolbar-actions { flex-wrap: wrap; }
+}
+#skill-create-modal .skill-create-dialog {
+  padding: 0; width: min(740px, calc(100vw - 32px)); background: var(--bg2);
+}
+#skill-create-modal :is(.skill-create-intro,.skill-create-layout) { padding-inline: var(--ui-panel-inset); }
+#skill-create-modal .skill-create-layout { padding-block: var(--space-3) var(--space-4); }
+#skill-create-modal .skill-create-guide { border-radius: var(--ui-control-radius); background: var(--ui-well); }
+#tpl-box .tpl-actions-groups { flex: none; }

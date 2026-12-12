@@ -2202,9 +2202,10 @@ async function loadAiModels() {
     return;
   }
   const btn = $('ai-models-btn');
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = _t('toast.fetchingModels') || '';
   const status = $('ai-conn-status');
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  if (status) status.textContent = _t('toast.fetchingModels') || '';
   try {
     const r = await apiFetch('/api/ai/models', {
       method: 'POST',
@@ -2230,7 +2231,7 @@ async function loadAiModels() {
     showToast((_t('toast.fetchModelsFail') || '') + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = old;
+    btn.removeAttribute('aria-busy');
   }
 }
 
