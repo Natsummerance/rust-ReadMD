@@ -3648,6 +3648,7 @@ fn h_modules(app: &Arc<App>, _req: &Request) -> ApiResult<Response> {
         "ok": true,
         "engine": "rust",
         "version": VERSION,
+        "ocr_vl_configured": crate::ocr_vl::configured(),
         "modules": states,
         "deferred_modules": crate::modules::DEFERRED_MODULES,
         "errors": errors,

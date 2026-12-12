@@ -305,6 +305,18 @@ body.shell-single-chrome .side-actions { padding: 0 var(--space-2) var(--space-2
   font: inherit; font-size: var(--text-sm); line-height: 1.35; text-align: start;
   cursor: pointer; -webkit-app-region: no-drag;
 }
+.ocr-command { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.ocr-command > button { flex: 1 1 auto; min-width: 0; }
+#ocr-mode:not([hidden]), #busy .ocr-cancel {
+  min-height: var(--touch-target); font: inherit; font-size: var(--text-sm);
+  border: 0; border-radius: var(--ui-control-radius); cursor: pointer;
+}
+#ocr-mode:not([hidden]) {
+  width: 42%; min-width: 72px; text-overflow: ellipsis; color: var(--accent);
+  padding-inline: var(--space-2); background-color: var(--ui-tint);
+}
+#busy .ocr-cancel { margin-inline-start: var(--space-2); padding-inline: var(--space-3); color: var(--fg); background: var(--bg2); }
+#busy .ocr-cancel:not(:disabled):hover, #ocr-mode:not(:disabled):hover { background-color: var(--accent); color: var(--accent-fg); }
 .side-action-icon {
   flex: none; width: 28px; height: 28px; box-sizing: border-box; padding: 5px;
   border-radius: 8px; color: var(--accent); background: var(--ui-tint);

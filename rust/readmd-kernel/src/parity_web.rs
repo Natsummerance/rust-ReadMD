@@ -1740,7 +1740,11 @@ pub fn h_ocr(app: &App, req: &Request) -> Response {
 /// The route's task owner supplies its atomic cancel-versus-publish boundary.
 /// Read-only OCR, empty output, skips and identical output never invoke it.
 pub fn h_ocr_with_commit(app: &App, req: &Request, before_publish: impl FnOnce()->bool) -> Response {
-    h_ocr_with_engine(app,req,before_publish,ocr::ocr_any)
+    match crate::ocr_vl::Mode::parse(req.q("engine"),req.q("mode")) {
+        Ok(None)=>h_ocr_with_engine(app,req,before_publish,ocr::ocr_any),
+        Ok(Some(mode))=>h_ocr_with_engine(app,req,before_publish,|path|mode.recognize(path)),
+        Err(())=>Response::json_status(400,&json!({"ok":false,"saved":false,"error_code":"ocr_failed"})),
+    }
 }
 
 fn h_ocr_with_engine(app: &App, req: &Request, before_publish: impl FnOnce()->bool,
@@ -1749,8 +1753,9 @@ fn h_ocr_with_engine(app: &App, req: &Request, before_publish: impl FnOnce()->bo
     if !Path::new(&p).is_file() {
         return Response::json_status(404, &json!({"error": "文件不存在", "error_code": crate::api_codes::FILE_NOT_FOUND}));
     }
-    if let Some(gate) = module_gate(app, "ocr") {
-        return gate;
+    let advanced=req.q("engine")==Some(crate::ocr_vl::ENGINE);
+    if !advanced {
+        if let Some(gate) = module_gate(app, "ocr") { return gate; }
     }
     let output=if req.q("save")==Some("1") {
         let out=std::path::PathBuf::from(crate::convert::md_output_path(&p));
@@ -1765,21 +1770,25 @@ fn h_ocr_with_engine(app: &App, req: &Request, before_publish: impl FnOnce()->bo
     match recognize(&p) {
         Ok(text) => {
             if crate::speech::cancelled() {return Response::json_status(499,&json!({"ok":false,"saved":false,"error_code":"cancelled"}));}
-            let fixed = readmd_fix::fix_markdown(&text);
+            let empty = ocr_result_is_empty(&text);
+            // Structured OCR already contains intentional Markdown delimiters.
+            let (content, fixes) = if advanced { (text,Vec::new()) } else {
+                let fixed=readmd_fix::fix_markdown(&text);
+                (fixed.text,fixed.fixes)
+            };
             let (dir, name) = ntpath_split(&p);
             let mut body = json!({
-                "content": fixed.text,
-                "fixes": fixed.fixes,
+                "content": content,
+                "fixes": fixes,
                 "name": name,
                 "dir": dir,
                 "source": "ocr",
                 "path": p,
             });
-            if req.q("details")==Some("1"){
+            if advanced {body["engine"]=json!(crate::ocr_vl::ENGINE);} else if req.q("details")==Some("1"){
                 body["engine"]=json!(if ocr::pick_engine()==Some(ocr::OcrEngine::Tesseract){"readmd-tesseract"}else{"native-os"});
             }
             // Nothing recognised: no file is written, and the UI says so.
-            let empty = ocr_result_is_empty(&text);
             if empty {
                 body["empty"] = json!(true);
                 body["note_code"] = json!("ocr_no_text");
@@ -1788,11 +1797,11 @@ fn h_ocr_with_engine(app: &App, req: &Request, before_publish: impl FnOnce()->bo
             if let Some((target,plan))=output.filter(|_|!empty) {
                 let (saved,skipped)=match plan {
                     Err(code) if code=="output_exists"=>(false,true),
-                    Err(code)=>return Response::json_status(crate::batch2::conversion_commit_status(&code),&json!({"ok":false,"content":fixed.text,"saved":false,"out":target,"error_code":code})),
-                    Ok(plan)=>match crate::convert::write_md_output_plan_with_commit(&app.paths.data_dir,&plan,&fixed.text,
+                    Err(code)=>return Response::json_status(crate::batch2::conversion_commit_status(&code),&json!({"ok":false,"content":content,"saved":false,"out":target,"error_code":code})),
+                    Ok(plan)=>match crate::convert::write_md_output_plan_with_commit(&app.paths.data_dir,&plan,&content,
                         ||!crate::speech::cancelled() && before_publish()) {
                         Ok(())=>(true,false),
-                        Err(code)=>return Response::json_status(crate::batch2::conversion_commit_status(&code),&json!({"ok":false,"content":fixed.text,"saved":false,"out":target,"error_code":code})),
+                        Err(code)=>return Response::json_status(crate::batch2::conversion_commit_status(&code),&json!({"ok":false,"content":content,"saved":false,"out":target,"error_code":code})),
                     },
                 };
                 body["out"] = json!(target.to_string_lossy());

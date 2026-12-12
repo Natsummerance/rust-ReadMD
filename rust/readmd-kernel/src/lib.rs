@@ -144,6 +144,8 @@ pub(crate) mod pptx_export;
 pub mod mobi;
 pub mod ocr;
 pub(crate) mod ocr_portable;
+pub(crate) mod ocr_worker;
+pub(crate) mod ocr_vl;
 #[cfg(target_os = "macos")]
 pub mod ocr_macos;
 #[cfg(all(target_os = "macos", feature = "desktop"))]

@@ -54,3 +54,30 @@ fn successful_ocr_commit_invokes_its_hook_once_and_preserves_recognition_text() 
     let result=h_ocr_with_engine(&app,&req,||{calls.set(calls.get()+1);true},|_|Ok(text.into()));
     assert_eq!(result.status,200);assert_eq!(answered(&result)["saved"],true);assert_eq!(calls.get(),1);assert_eq!(fs::read_to_string(output).unwrap(),readmd_fix::fix_markdown(text).text);
 }
+
+#[test]
+fn invalid_ocr_mode_does_not_start_or_publish() {
+    let (_root, app, mut req, output) = fixture();
+    fs::write(&output, b"existing").unwrap();
+    req.query.insert("engine".into(), crate::ocr_vl::ENGINE.into());
+    req.query.insert("mode".into(), "unsupported".into());
+    let result = h_ocr_with_commit(&app, &req, || panic!("unexpected commit"));
+    assert_eq!(result.status, 400);
+    assert_eq!(answered(&result)["saved"], false);
+    assert_eq!(fs::read(output).unwrap(), b"existing");
+}
+
+#[test]
+fn structured_ocr_preserves_exact_markdown_on_disk_and_in_the_response() {
+    let (_root, app, mut req, output) = fixture();
+    req.query.insert("engine".into(), crate::ocr_vl::ENGINE.into());
+    req.query.insert("mode".into(), "formula".into());
+    let text = "$$\n\\sum_{i=1}^{n} x_i^2\n$$";
+    let result = h_ocr_with_engine(&app, &req, || true, |_| Ok(text.to_owned()));
+    assert_eq!(result.status, 200);
+    let body = answered(&result);
+    assert_eq!(body["saved"], true);
+    assert_eq!(body["content"], text);
+    assert_eq!(body["fixes"], json!([]));
+    assert_eq!(fs::read_to_string(output).unwrap(), text);
+}

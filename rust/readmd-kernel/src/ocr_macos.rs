@@ -2,25 +2,11 @@
 //! owns admission, deadline, cancellation and scratch cleanup. Only bytes and
 //! bounded text cross the process boundary; no Objective-C object is Send.
 use std::{
-    fs,
     io::{Cursor, Read},
-    sync::atomic::AtomicUsize,
     time::{Duration, Instant},
 };
 
-const MAX_INPUT: u64 = 64 * 1024 * 1024;
-const MAX_OUTPUT: u64 = 1024 * 1024;
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-
-fn check(deadline: Instant) -> Result<(), String> {
-    if crate::speech::cancelled() {
-        Err("cancelled".into())
-    } else if Instant::now() >= deadline {
-        Err("ocr_timeout".into())
-    } else {
-        Ok(())
-    }
-}
+use crate::ocr_worker::{check, MAX_INPUT, MAX_OUTPUT};
 
 pub(crate) fn available() -> bool {
     probe().is_ok()
@@ -57,85 +43,16 @@ fn is_worker_executable(path: &std::path::Path) -> bool {
 
 fn run(bytes: &[u8], language: Option<&str>, deadline: Instant) -> Result<String, String> {
     check(deadline)?;
-    if bytes.len() as u64 > MAX_INPUT {
-        return Err("ocr_invalid_image".into());
-    }
-    let paths = crate::ocr_portable::paths();
-    let _slot = crate::capability_process::reserve_worker(&paths.data_dir, "ocr", &ACTIVE)
-        .map_err(|e| e.code)?;
     let executable = std::env::current_exe().map_err(|_| "ocr_no_engine")?;
     // Library test harnesses and other embedders are not the worker protocol.
     if !is_worker_executable(&executable) {
         return Err("ocr_no_engine".into());
     }
-    let work = crate::task_workspace::Workspace::create(&paths.data_dir, "macos-ocr")
-        .map_err(|_| "ocr_failed")?;
-    work.run_to_completion(|| {
-        check(deadline)?;
-        let input = work.path().join("input");
-        crate::task_workspace::write(&input, bytes).map_err(|_| "ocr_failed")?;
-        let input = fs::File::open(input).map_err(|_| "ocr_failed")?;
-        let output = tempfile::NamedTempFile::new_in(work.path()).map_err(|_| "ocr_failed")?;
-        let errors = tempfile::NamedTempFile::new_in(work.path()).map_err(|_| "ocr_failed")?;
-        for file in [&output, &errors] {
-            crate::task_workspace::track_created(file.path(), file.as_file())
-                .map_err(|_| "ocr_failed")?;
-        }
-        let mut command = crate::silent_command(executable);
-        command
-            .arg("--readmd-macos-ocr-worker")
-            .arg(language.unwrap_or("auto"))
-            .env_clear()
-            .env("CFFIXED_USER_HOME", work.path())
-            .env("TMPDIR", work.path())
-            .env("LANG", "en_US.UTF-8");
-        let mut child = crate::worker_sandbox::spawn_managed_with_input(
-            &mut command,
-            work.path(),
-            &input,
-            output.as_file(),
-            errors.as_file(),
-        )
-        .map_err(|_| "ocr_failed")?;
-        loop {
-            check(deadline)?; // ManagedWorker drops/kills/reaps on every exit.
-            if [output.as_file(), errors.as_file()]
-                .iter()
-                .any(|file| file.metadata().map_or(true, |m| m.len() > MAX_OUTPUT))
-            {
-                return Err("ocr_failed".into());
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let mut result = String::new();
-                    output
-                        .reopen()
-                        .map_err(|_| "ocr_failed")?
-                        .take(MAX_OUTPUT + 1)
-                        .read_to_string(&mut result)
-                        .map_err(|_| "ocr_failed")?;
-                    check(deadline)?;
-                    let value: serde_json::Value =
-                        serde_json::from_str(&result).map_err(|_| "ocr_failed")?;
-                    if status != 0 {
-                        return Err(match value["error"].as_str() {
-                            Some("ocr_invalid_image") => "ocr_invalid_image",
-                            Some("ocr_language_unavailable") => "ocr_language_unavailable",
-                            _ => "ocr_failed",
-                        }
-                        .into());
-                    }
-                    return value["text"]
-                        .as_str()
-                        .filter(|s| s.len() as u64 <= MAX_OUTPUT / 2)
-                        .map(str::to_owned)
-                        .ok_or_else(|| "ocr_failed".into());
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(_) => return Err("ocr_failed".into()),
-            }
-        }
-    }).map_err(|_| "ocr_failed")?
+    let mut command = crate::silent_command(executable);
+    command
+        .arg("--readmd-macos-ocr-worker")
+        .arg(language.unwrap_or("auto"));
+    crate::ocr_worker::run(command, bytes, deadline, "macos-ocr")
 }
 
 /// Private executable protocol. It cannot open an arbitrary input path, start

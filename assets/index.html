@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/assets/style.css?v=0.0.8&amp;rev=8f124c61bd40">
 <link rel="stylesheet" href="/assets/workspace-ui.css?v=0.0.8&amp;rev=66638534d6c1">
 <link rel="stylesheet" href="/assets/skill-workbench.css?v=0.0.8&amp;rev=64f1d7bd2a89">
-<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.8&amp;rev=9b417253e416">
+<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.8&amp;rev=89a4a5e5b2dc">
 <link rel="stylesheet" href="/assets/css/search.css?v=0.0.8&amp;rev=fab7df06cacb">
 <link rel="stylesheet" href="/assets/css/reader.css?v=0.0.8&amp;rev=48179f242b0b">
 <link rel="stylesheet" href="/assets/css/table-geometry.css?v=0.0.8&amp;rev=4bafe13c5e4b">
@@ -185,7 +185,10 @@
       <div class="side-body side-actions">
         <button id="btn-convert" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg><span data-i18n="menu.convert">转换</span></button>
         <button id="btn-web" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zm0 3h16m-8 3v3m-2-2h4"/></svg><span data-i18n="menu.web">网页提取</span></button>
-        <button id="btn-ocr" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M7 12h10"/></svg><span data-i18n="menu.ocr">扫描识别</span></button>
+        <div class="ocr-command">
+          <button id="btn-ocr" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M7 12h10"/></svg><span data-i18n="app.ocr">扫描识别</span></button>
+          <select hidden id="ocr-mode" data-i18n-aria="menu.ocr" aria-label="OCR"></select>
+        </div>
         <button id="btn-pdf-edit" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6v16h12v-6m-5-10 5 5h-5zm-4 10 7-7 2 2-7 7-3 1z"/></svg><span data-i18n="pdf.title">编辑 PDF</span></button>
       </div>
     </section>
@@ -1784,7 +1787,7 @@
   </div>
 </div>
 
-<script defer src="/assets/readmd.boot.js?v=0.0.8&amp;rev=7e94323e2c7b"></script>
+<script defer src="/assets/readmd.boot.js?v=0.0.8&amp;rev=afd2c26a2337"></script>
 <script defer src="/assets/js/platform/harmony.js?v=0.0.5"></script>
 </body>
 </html>

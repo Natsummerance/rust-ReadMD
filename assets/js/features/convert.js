@@ -143,64 +143,16 @@ async function startBatchConvert(files, overwrite) {
   showToast(_t('convert.moduleUnavailable'));
 }
 
-
-
-
-
-async function ocrFile(path) {
-  // One OCR per file at a time: repeated triggers for the same path are dropped.
-  if (window.ReadMDTask) return window.ReadMDTask.run('ocr:' + path, () => ocrFileOnce(path));
-  return ocrFileOnce(path);
-}
-
-async function ocrFileOnce(path) {
-  // Windows separators are Markdown escapes in the kernel's original-image link.
-  // Forward slashes keep both the filesystem path and the generated link valid.
-  if (/^[A-Za-z]:[\\/]/.test(path)) path = path.replace(/\\/g, '/');
-  if(window.ReadMDCapabilities&&!(await window.ReadMDCapabilities.ensure('ocr')))return false;
-  if (!(await ensureModule('ocr'))) return false;
-  busy(true);
-  try {
-    let r = await apiFetch('/api/ocr?p=' + encodeURIComponent(path)),d=await r.json();
-    if(d.error_code==='pdf_engine_unavailable'&&window.ReadMDCapabilities){
-      busy(false);if(!(await window.ReadMDCapabilities.ensure('pdfium')))return false;busy(true);
-      r=await apiFetch('/api/ocr?p='+encodeURIComponent(path));d=await r.json();
-    }
-    if (r.status === 409) { showToast(d.error || (_t('toast.moduleLoading') || '模块加载中…')); return false; }
-    if (!r.ok) { showToast(apiMessage(d, 'toast.ocrFail') || 'OCR 失败'); return false; }
-    if (!d.content || d.empty) { window.ReadMDConversionReport?.show(d.fidelity_report, d.name || path); showToast(apiMessage(d, 'toast.ocrNoText') || '未识别到文字'); return false; }
-    await renderVirtual('ocr', d.name, d.dir, d.content, d.fixes);
-    window.ReadMDConversionReport?.show(d.fidelity_report, d.name || path);
-    return true;
-  } catch (e) { showToast((_t('toast.ocrFailPrefix') || 'OCR 失败：') + e.message); return false; }
-  finally { busy(false); }
-}
-
 /* ---------------- 文件选择（含浏览器兜底） ---------------- */
 
-async function processOcrSelection(files, upload = false) {
-  const run = async () => {
-    let ok = 0, failed = 0;
-    if (files.length > 1) showToast(_t('toast.batchOcrStarting', { count: files.length }), 3000);
-    for (const file of files) {
-      const path = upload ? await uploadFile(file) : file;
-      if (path && await ocrFile(path)) ok++; else failed++;
-    }
-    // Count actual documents created, including upload/empty-text failures.
-    if (files.length > 1) showToast(_t('batch.summary', { ok, skipped: 0, failed }), 4200);
-    return { ok, failed };
-  };
-  return window.ReadMDTask ? window.ReadMDTask.run('ocr-selection', run,
-    { trigger: ['btn-ocr', 'w-ocr'] }) : run();
-}
-
 async function chooseFile(mode) {
+  const ocrMode = mode === 'ocr' ? ReadMDOcr.selected() : '';
   if (moduleBlocked(mode)) return;
   if (hasPy) {
     if (mode === 'ocr') {
       try {
         const files = await py.choose_many_files();
-        if (files?.length) return await processOcrSelection(files);
+        if (files?.length) return await processOcrSelection(files, false, ocrMode);
       } catch (e) { showToast(_t('toast.ocrFailPrefix') + e.message); }
       return;
     }
@@ -214,7 +166,7 @@ async function chooseFile(mode) {
   input.onchange = async () => {
     const files = Array.from(input.files || []);
     if (!files.length) return;
-    if (mode === 'ocr') { await processOcrSelection(files, true); return; }
+    if (mode === 'ocr') { await processOcrSelection(files, true, ocrMode); return; }
     if (files.length === 1) {
       const p = await uploadFile(files[0]);
       if (p) await convertOrOcr(p, mode);
@@ -248,7 +200,8 @@ async function uploadFile(file) {
 
 function convertOrOcr(p, mode) {
   // Images only have an OCR lane; PDFs convert and fall back to OCR in the kernel.
-  if (mode === 'ocr' || IMG_RE.test(p)) return ocrFile(p);
+  if (mode === 'ocr') return ocrFile(p, { mode: ReadMDOcr.selected() });
+  if (IMG_RE.test(p)) return ocrFile(p);
   return convertFile(p);
 }
 

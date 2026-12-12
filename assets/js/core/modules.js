@@ -17,6 +17,7 @@ async function pollModules() {
     const r = await apiFetch('/api/modules');
     const d = await r.json();
     state.modules = d.modules || {};
+    state.ocrVlConfigured = d.ocr_vl_configured === true;
     state.deferredModules = Array.isArray(d.deferred_modules) ? d.deferred_modules : [];
     state.win7 = !!d.win7;
     updateModuleUi();
@@ -34,6 +35,7 @@ function moduleLabel(name) {
 }
 
 function updateModuleUi() {
+  if (typeof ReadMDOcr !== 'undefined') ReadMDOcr.configure(state.ocrVlConfigured);
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   const m = state.modules;
   const ready = n => m[n] === 'ready';

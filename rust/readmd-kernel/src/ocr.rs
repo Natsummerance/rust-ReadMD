@@ -1,6 +1,6 @@
 //! OCR and Markdown reconstruction. A reviewed portable engine takes priority;
 //! native OS acceleration remains an optional fallback, never a requirement.
-//! Scanned PDFs use the owned PDFium pack when portable OCR is installed.
+//! Scanned PDFs use the owned PDFium pack for portable, Vision and VL recognition.
 
 use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
@@ -439,6 +439,11 @@ pub fn extract_table_to_md_path(path: &str) -> String {
 
 /// Python `ocr_image(path, dpi=None)`。签名保留 `language` 形参以兼容既有调用点。
 pub fn ocr_image(image_path: &str, language: Option<&str>) -> Result<String, OcrError> {
+    ocr_bytes(&read_image(image_path)?, language)
+}
+
+pub(crate) fn read_image(image_path: &str) -> Result<Vec<u8>, OcrError> {
+    use std::io::Read;
     let path = Path::new(image_path);
     if !path.is_file() {
         return Err(OcrError {
@@ -446,11 +451,17 @@ pub fn ocr_image(image_path: &str, language: Option<&str>) -> Result<String, Ocr
             error_code: OcrErrorCode::OcrImageNotFound,
         });
     }
-    let data = fs::read(path).map_err(|_| OcrError {
-        code: image_path.to_string(),
-        error_code: OcrErrorCode::OcrImageNotFound,
-    })?;
-    ocr_bytes(&data,language)
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| {
+            f.take(crate::ocr_worker::MAX_INPUT + 1)
+                .read_to_end(&mut data)
+        })
+        .map_err(|_| OcrError::from_portable("ocr_invalid_image".into()))?;
+    if data.len() as u64 > crate::ocr_worker::MAX_INPUT {
+        return Err(OcrError::from_portable("ocr_invalid_image".into()));
+    }
+    Ok(data)
 }
 
 /// Python `ocr_image_to_md(path)`。
@@ -465,7 +476,24 @@ fn image_markdown(path:&str,text:String)->String{
     } else {
         "> （未识别出文字，仅保留原图）".to_string()
     };
-    format!("![原图]({})\n\n{}", path, body)
+    with_source_image(path, &body)
+}
+
+pub(crate) fn with_source_image(path: &str, body: &str) -> String {
+    // Keep Unicode readable. Syntax in a local filename must not terminate
+    // the destination, add a fragment or create a second Markdown block.
+    let mut dest = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch.is_ascii_control()
+            || matches!(ch, ' ' | '(' | ')' | '<' | '>' | '%' | '#' | '?' | '&')
+        {
+            use std::fmt::Write;
+            write!(dest, "%{:02X}", ch as u8).unwrap();
+        } else {
+            dest.push(ch);
+        }
+    }
+    format!("![原图]({dest})\n\n{body}")
 }
 
 /// `os.path.splitext(path)[1].lower()`，Windows 与 POSIX 分隔符都接受。
@@ -541,54 +569,96 @@ pub fn splitext_lower(path: &str) -> String {
     path[dot_index..].to_lowercase()
 }
 
-/// Python `ocr_pdf_to_md(path, max_pages=200)` 的纯 Rust 实现。
-///
-/// 逐页取文字层；文字层为空的页在 Python 里会渲染后走 OCR 级联，Rust 内核没有
-/// 栅格化与识别引擎，这些页同样得到空文本并被跳过——与 Python 在无引擎机器上
-/// 的逐页结果一致。
+/// Keep usable text layers. Rasterize scanned pages through the selected
+/// engine, preserving the original page numbers and the page limit.
 pub fn ocr_pdf_to_md(path: &str, max_pages: usize) -> Result<String, OcrError> {
+    pdf_with_mode(path, max_pages, None)
+}
+
+pub(crate) fn pdf_with_mode(
+    path: &str,
+    max_pages: usize,
+    mode: Option<crate::ocr_vl::Mode>,
+) -> Result<String, OcrError> {
+    use crate::ocr_vl::Mode;
+    let engine = if mode.is_none() { pick_engine() } else { None };
     let (mut pages, read_err) = match pdf_page_texts(path) {
         Ok(p) => (p, None),
-        // Text-layer readers failed but the system renderer may still open it.
-        Err(e) => {
-            if pick_engine().is_none() {
-                return Err(e);
-            }
-            (Vec::new(), Some(e))
-        }
+        Err(e) if engine.is_none() && mode.is_none() => return Err(e),
+        Err(e) => (Vec::new(), Some(e)),
     };
-    // Pages without a text layer (scans) are rendered and recognised natively.
-    if pick_engine().is_some() {
-        // A page whose text layer is only a page number / running header is a scan too.
-        // Thin pages and garbled text layers both get the OCR pass.
-        let thin = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count() < 16 || text_looks_garbled(t);
-        let blank: Vec<usize> = pages.iter().enumerate().filter(|(_, t)| thin(t)).map(|(i, _)| i).collect();
-        let want = if pages.is_empty() { None } else { Some(blank.clone()) };
-        if pages.is_empty() || !blank.is_empty() {
-            if crate::ocr_portable::available(){
-                let paths=crate::ocr_portable::paths();let mut indices=if pages.is_empty(){vec![0]}else{blank.into_iter().filter(|n|*n<max_pages).collect()};
-                let mut at=0;
-                while at<indices.len(){
-                    let index=indices[at];let rendered=crate::pdf_workspace::raster_for_ocr(&paths,path,index).map_err(|code|OcrError{code,error_code:OcrErrorCode::OcrProcessFailed})?;
-                    if pages.is_empty(){pages.resize(rendered.0,String::new());indices=(0..rendered.0.min(max_pages)).collect();}
-                    let text=crate::ocr_portable::image(&rendered.1,None).map_err(OcrError::from_portable)?;
-                    if !text.trim().is_empty(){pages[index]=text;}at+=1;
+    // Preserve usable digital text. An explicit structure request, however,
+    // needs the rendered geometry even when a searchable layer is present.
+    let structured = matches!(mode, Some(Mode::Table | Mode::Formula));
+    let needs_ocr = |t: &str| {
+        structured
+            || t.chars().filter(|c| !c.is_whitespace()).take(16).count() < 16
+            || text_looks_garbled(t)
+    };
+    let limit = max_pages.min(OCR_MAX_PAGES);
+    if mode.is_some() || matches!(engine, Some(OcrEngine::Tesseract | OcrEngine::MacVision)) {
+        let paths = crate::ocr_portable::paths();
+        let discover = pages.is_empty() && read_err.is_some();
+        let mut end = if discover {
+            limit.min(1)
+        } else {
+            limit.min(pages.len())
+        };
+        let mut index = 0;
+        while index < end {
+            if crate::speech::cancelled() {
+                return Err(OcrError::from_portable("cancelled".into()));
+            }
+            if pages.get(index).is_none_or(|t| needs_ocr(t)) {
+                let (count, bytes) = crate::pdf_workspace::raster_for_ocr(&paths, path, index)
+                    .map_err(OcrError::from_portable)?;
+                if discover && index == 0 {
+                    pages.resize(count, String::new());
+                    end = limit.min(count);
                 }
-            }else{
+                if pages.len() != count {
+                    return Err(OcrError::from_portable("ocr_failed".into()));
+                }
+                let text = match mode {
+                    Some(mode) => mode.image(&bytes)?,
+                    None => ocr_bytes(&bytes, None)?,
+                };
+                if structured || !text.trim().is_empty() {
+                    pages[index] = text;
+                }
+            }
+            index += 1;
+        }
+    } else if engine == Some(OcrEngine::WinRt) {
+        let weak: Vec<_> = pages
+            .iter()
+            .take(limit)
+            .enumerate()
+            .filter(|(_, t)| needs_ocr(t))
+            .map(|(i, _)| i)
+            .collect();
+        let wanted = (!pages.is_empty()).then_some(weak);
+        if wanted.as_ref().is_none_or(|w| !w.is_empty()) {
             if let Ok(bytes) = fs::read(path) {
-                if let Ok(done) = crate::ocr_winrt::ocr_pdf_bytes(&bytes, max_pages, want, crate::speech::cancellation_check()) {
+                if let Ok(done) = crate::ocr_winrt::ocr_pdf_bytes(
+                    &bytes,
+                    limit,
+                    wanted,
+                    crate::speech::cancellation_check(),
+                ) {
                     for (idx, lines) in done {
+                        if idx >= limit {
+                            continue;
+                        }
                         if pages.len() <= idx {
                             pages.resize(idx + 1, String::new());
                         }
                         let text = lines.join("\n");
-                        let weak_page = blank.contains(&idx) && !text.trim().is_empty();
-                        if weak_page || text.trim().chars().count() > pages[idx].trim().chars().count() {
+                        if !text.trim().is_empty() {
                             pages[idx] = text;
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -599,15 +669,23 @@ pub fn ocr_pdf_to_md(path: &str, max_pages: usize) -> Result<String, OcrError> {
         }
     }
     let total = pages.len();
-    let used = if total > max_pages { max_pages } else { total };
+    let used = total.min(limit);
     let mut parts: Vec<String> = Vec::new();
     for idx in 0..used {
         let text = pages[idx].trim().to_string();
         if text.is_empty() {
             continue;
         }
-        let formatted = normalize_ocr_text(&text);
-        let body = if formatted.is_empty() { text } else { formatted };
+        let formatted = if mode.is_some() {
+            String::new()
+        } else {
+            normalize_ocr_text(&text)
+        };
+        let body = if formatted.is_empty() {
+            text
+        } else {
+            formatted
+        };
         parts.push(format!("## 第 {} 页\n\n{}", idx + 1, body));
     }
     if parts.is_empty() {
@@ -1329,6 +1407,14 @@ mod tests {
         let md = ocr_image_to_md("C:\\docs\\scan.png");
         assert!(md.starts_with("![原图](C:\\docs\\scan.png)\n\n"), "{md}");
         assert!(md.contains("> （未识别出文字，仅保留原图）"), "{md}");
+    }
+
+    #[test]
+    fn ocr_source_link_is_one_markdown_destination() {
+        assert_eq!(
+            with_source_image("/笔记/报告 (1) #50%.png", "正文"),
+            "![原图](/笔记/报告%20%281%29%20%2350%25.png)\n\n正文"
+        );
     }
 
     #[test]
