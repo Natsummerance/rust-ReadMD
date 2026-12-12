@@ -913,6 +913,7 @@
   "ai.saveAsMd": "บันทึกเป็น MD",
   "ai.saveSettings": "บันทึกการตั้งค่าการเชื่อมต่อ",
   "ai.scopeFull": "(ทั้งเอกสาร)",
+  "ai.scopeExcerpt": "(ข้อความบางส่วน)",
   "ai.scopeSelection": "(ข้อความที่เลือก)",
   "ai.scopeSelectionTitle": "ประมวลผลเฉพาะข้อความที่เลือกอยู่ในเอดิเตอร์หรือผู้อ่านเท่านั้น",
   "ai.searchHistory": "ค้นหาประวัติการสนทนา...",

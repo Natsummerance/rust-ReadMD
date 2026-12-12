@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Tallenna MD:nä",
   "ai.saveSettings": "Tallenna yhteysasetukset",
   "ai.scopeFull": "(koko teksti)",
+  "ai.scopeExcerpt": "(Otteet)",
   "ai.scopeSelection": "(valitse teksti)",
   "ai.scopeSelectionTitle": "Käsittele vain editorissa tai lukijassa valittu teksti",
   "ai.searchHistory": "Hae historiallisia keskusteluja...",

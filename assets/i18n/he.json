@@ -913,6 +913,7 @@
   "ai.saveAsMd": "שמור כ-MD",
   "ai.saveSettings": "שמור את הגדרות החיבור",
   "ai.scopeFull": "(טקסט מלא)",
+  "ai.scopeExcerpt": "(קטעים)",
   "ai.scopeSelection": "(בחר טקסט)",
   "ai.scopeSelectionTitle": "עבד רק את הטקסט שנבחר כעת בעורך או בקורא",
   "ai.searchHistory": "חפש שיחות היסטוריות...",

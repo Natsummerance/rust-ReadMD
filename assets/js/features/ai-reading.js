@@ -7,9 +7,11 @@
   else root.ReadMDReading = factory();
 })(typeof window === 'undefined' ? null : window, () => {
   function prompt({ action, language, question }) {
-    return action === 'translate'
-      ? 'Translate the excerpt into ' + language + '. Return only the translation. Keep paragraph breaks, code, formulas and numbers intact.'
-      : question.trim();
+    if (action === 'translate') return 'Translate the excerpt into ' + language +
+      '. Return only the translation. Keep paragraph breaks, code, formulas and numbers intact.';
+    if (action === 'explain') return 'Explain the selected text in plain language. Start with its meaning, then give one short, clearly labelled example if helpful. Distinguish the example from the author’s claims. If a term is ambiguous, say what context is missing.';
+    if (action === 'summary') return 'Summarize only this excerpt in up to three short points. Keep the key conclusion, evidence, qualifications, numbers and negations. Do not add background facts.';
+    return question.trim();
   }
 
   function messages({ text, locale, action, language, question, turns }) {

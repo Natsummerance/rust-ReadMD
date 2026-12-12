@@ -121,6 +121,22 @@ function cmTableEnter(view) {
 
 function previewOutsideLayout(text) {
   let source = normalize(text);
+  // Reader notes enter the normal Save transaction without switching to
+  // edit mode. Match the entire new fence literally. A change to any one
+  // condition must still fail, as must changes to the write path below.
+  const noteGuard = `  const reader = options.reader;
+  const matches = () => getActiveTab() === tab && (reader
+    ? !state.editing && tab === reader.tab && tab.path === reader.path && tab.revision === reader.revision &&
+      tab.content === reader.content && tab.reviewSession?.generation === reader.generation
+    : state.editing);
+  if (!matches()) return false;
+  const reviewSession = window.ReadMDReview ? await ReadMDReview.prepareSave(tab, reader?.content) : null;
+  if (reviewSession === false) return false;
+  if (!matches() || (reader && !reviewSession)) { window.ReadMDReview?.finishSave(tab); return false; }`;
+  position(source, noteGuard);
+  source = source.replace(noteGuard, `  const reviewSession = window.ReadMDReview ? await ReadMDReview.prepareSave(tab) : null;
+  if (reviewSession === false) return false;
+  if (getActiveTab() !== tab || !state.editing) { window.ReadMDReview?.finishSave(tab); return false; }`);
   // 179380db explicitly rejects Office source tabs from Markdown Save As.
   // The protected pipeline underneath both guards retains its original pin.
   source = projectPinnedChange(source, 'async function saveAs(contentOverride = null) {\n',

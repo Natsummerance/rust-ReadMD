@@ -913,6 +913,7 @@
   "ai.saveAsMd": "MDとして保存",
   "ai.saveSettings": "接続設定を保存する",
   "ai.scopeFull": "（全文）",
+  "ai.scopeExcerpt": "（抜粋）",
   "ai.scopeSelection": "(テキストを選択)",
   "ai.scopeSelectionTitle": "エディタまたはリーダーで現在選択されているテキストのみを処理します",
   "ai.searchHistory": "過去の会話を検索します...",

@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Сохранить как MD",
   "ai.saveSettings": "Сохранить настройки подключения",
   "ai.scopeFull": "(полный текст)",
+  "ai.scopeExcerpt": "(Фрагменты)",
   "ai.scopeSelection": "(выбрать текст)",
   "ai.scopeSelectionTitle": "Обрабатывать только выбранный текст в редакторе или просмотрщике",
   "ai.searchHistory": "Искать исторические разговоры...",

@@ -15,7 +15,7 @@
 
  Semantic pagination · Non-destructive display repair · Office/PDF reading and extraction · Table editing and publishing · AI review · VS Code / MCP
 
- [Website](https://rust.readmd.asia) ｜ [V0.0.7 release notes](release/release_notes.md) ｜ [Sponsor](https://ifdian.net/a/natsummerance)
+ [Website](https://rust.readmd.asia) ｜ [V0.0.8 release notes](release/release_notes.md) ｜ [Sponsor](https://ifdian.net/a/natsummerance)
 
  [![platform](https://img.shields.io/badge/Windows%2010%2F11%20%7C%20macOS%2013%2B%20%7C%20Linux-blue)](#downloads-and-installation)
  [![i18n](https://img.shields.io/badge/languages-46-orange)](docs/i18n-language-reference.md)
@@ -37,40 +37,29 @@ ReadMD brings reading, editing, conversion and publishing into one local workflo
 | You want AI help with a draft | Choose a connection and model, review changes in blocks, and retain drafts and recovery records |
 | You work in an editor or AI client | Connect through the VS Code extension or Rust stdio MCP entry point |
 
-## What's new in V0.0.7
+## What's new in V0.0.8
 
-- **Read before extracting**: PDFs open in page-reading mode. DOCX/PPTX gain read-only original-layout views. Extraction reports format losses and protects source files and existing Markdown files with the same name.
-- **Tables and publishing**: Rectangular merges, splitting, cell properties, row/column sizing and merged-region paste. PDF/DOCX/PPTX exports retain table layout within each format's supported scope.
-- **Saving and recovery**: Improved consecutive tab closing, encoding confirmation, Save As with images and history, withdrawal of pending edits, batch receipts and media task resumption.
-- **Shared review and drawing**: Resolve conflicting suggestions against the original, current and proposed text. Save drawings as SVG with reopening, undo and recovery.
-- **Developer tools and AI**: Multi-file OpenAPI references and updates share one local generator; source changes invalidate old previews. Chat cancellation, failure and private mode share consistent history rules. Final fixes cover cancellation under SSE downstream backpressure and the completeness of pinned Office dependency notices.
+Select an unfamiliar phrase, choose **Explain**, then ask a follow-up right there. Translation starts in your interface language and lets you switch languages. Selecting text alone sends nothing.
 
-See the [release notes](release/release_notes.md). Earlier versions remain in the [changelog](RELEASE_NOTES.md).
-
-This same-version update adds five native PPTX designs: **Confluence, Lightfield, Pearl, Chrome and Field**, with editable text and tables and each design’s native artwork and supported animations. HTML offers **Publication Reading, Technical Docs and Longform Magazine** layouts; previews and standalone files share article content, navigation, typography and wide-table handling. See the [embedded design documentation](rust/readmd-kernel/templates/pptx/README.md).
-
-The previous layout publication’s 10 desktop/integration assets are built from [`43905601f2a0ae747f4000aad8e69a80e955ce7c`](https://github.com/Natsummerance/rust-ReadMD/tree/43905601f2a0ae747f4000aad8e69a80e955ce7c). [Matching source ZIP](https://github.com/Natsummerance/rust-ReadMD/archive/43905601f2a0ae747f4000aad8e69a80e955ce7c.zip) · [Release CI](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44669807015). The original `V0.0.7` tag stays at its first-publication commit; use these fixed links for this refresh’s source.
-
-<!-- readmd-autopublish:start -->
-The inline chart UI and AI repair refresh is published. All ten desktop/integration assets come from [`f6267fdf820135bcb2b2f2dd56313e0ee2160646`](https://github.com/Natsummerance/rust-ReadMD/tree/f6267fdf820135bcb2b2f2dd56313e0ee2160646); the [release CI](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44750315786) and [three-platform PET checks](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44750341039) passed. The app remains 0.0.7 and bundles companion 1.0.2.
-<!-- readmd-autopublish:end -->
-
-This source refresh places inline charts directly in the article and folds source/copy controls by default. Failures offer diagnostics and local repair previews. Users may explicitly send the current chart and diagnosis to their configured AI, edit and preview a candidate, submit it for review, and save explicitly.
+- **Read in place.** Translate, explain, summarize or ask a question without losing your place.
+- **Keep notes in the file.** Save the quote and your thoughts as a Markdown footnote. In the editor preview, the note stays in the draft until you save.
+- **Ask about long documents.** Above the length limit, ReadMD finds passages relevant to your question, includes line numbers and labels the context as excerpts. Applying such an answer creates a separate copy.
+- **Desktop layout.** Reading, editing, sidebars and dialogs share more consistent icons, spacing and focus cues, with better use of small windows.
 
 ## Downloads and installation
 
-Desktop packages, the extension and the MCP configuration kit use **V0.0.7**. [All assets and SHA-256 checksums](https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7).
+[All assets and SHA-256 checksums](https://github.com/Natsummerance/rust-ReadMD/releases/latest)
 
 | Platform | Download | Installation |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Installer](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMDSetup-windows-x64.exe) · [Portable ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-windows-x64.zip) | Extract the entire portable ZIP, keeping assets and runtime libraries, then run `ReadMD.exe`; requires WebView2 |
-| macOS 13+ · Apple Silicon | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.zip) | Move `ReadMD.app` to Applications; see the [Mac installation guide](release/macos-install.md) |
-| macOS 13+ · Intel | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.zip) | Choose the x64 package; uses system WebKit |
-| Linux x86_64 | [DEB](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.deb) · [tar.gz](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.tar.gz) | Requires GTK3, WebKitGTK 4.1 and other system libraries; the DEB declares its dependencies |
-| VS Code / compatible editors | [readmd-vscode-0.0.7.vsix](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix) | Install the desktop app, then choose “Install from VSIX…”; see the [extension guide](packages/vscode-extension/README.md) |
-| MCP clients | [readmd-mcp-server-0.0.7.zip](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-mcp-server-0.0.7.zip) | Documentation and connection templates; uses the installed desktop executable with `--mcp` |
+| Windows 10/11 x64 | [Installer](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMDSetup-windows-x64.exe) · [Portable ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-windows-x64.zip) | Extract the entire portable ZIP, keeping assets and runtime libraries, then run `ReadMD.exe`; requires WebView2 |
+| macOS 13+ · Apple Silicon | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-arm64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-arm64.zip) | Move `ReadMD.app` to Applications; see the [Mac installation guide](release/macos-install.md) |
+| macOS 13+ · Intel | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-x64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-x64.zip) | Choose the x64 package; uses system WebKit |
+| Linux x86_64 | [DEB](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-linux-x86_64.deb) · [tar.gz](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-linux-x86_64.tar.gz) | Requires GTK3, WebKitGTK 4.1 and other system libraries; the DEB declares its dependencies |
+| VS Code / compatible editors | [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/latest) | Install the desktop app, then choose “Install from VSIX…”; see the [extension guide](packages/vscode-extension/README.md) |
+| MCP clients | [MCP ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest) | Documentation and connection templates; uses the installed desktop executable with `--mcp` |
 
-Verify downloads against [SHA256SUMS.txt](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/SHA256SUMS.txt). Quit an older copy before replacing it; your documents can stay where they are.
+Verify downloads against [SHA256SUMS.txt](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/SHA256SUMS.txt). Quit an older copy before replacing it; your documents can stay where they are.
 
 Mac packages use **free ad hoc signatures, without Developer ID or Apple notarization**. Gatekeeper may block the first launch. Follow the [installation guide](release/macos-install.md) to allow ReadMD in System Settings → Privacy & Security.
 
@@ -94,7 +83,7 @@ PDFs open for reading; “Edit original PDF” enables supported editing operati
 
 ## VS Code and MCP
 
-Install the [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix), then use ReadMD commands for preview, repair, conversion, export, workspace search and OpenAPI updates. Set `readmd.executablePath` to the desktop executable's absolute path if needed. Inline AI completion is off by default and can be enabled in trusted workspaces. See the [extension documentation](packages/vscode-extension/README.md).
+Install the [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/latest), then use ReadMD commands for preview, repair, conversion, export, workspace search and OpenAPI updates. Set `readmd.executablePath` to the desktop executable's absolute path if needed. Inline AI completion is off by default and can be enabled in trusted workspaces. See the [extension documentation](packages/vscode-extension/README.md).
 
 MCP uses the same Rust core and requires no Python. Replace `command` with the installed executable's absolute path:
 
@@ -113,11 +102,15 @@ On macOS the usual path is `/Applications/ReadMD.app/Contents/MacOS/ReadMD`. On 
 
 ## Validation and source
 
+### V0.0.7 · Previous validation
+
 For the previous layout publication, the official Apple Silicon ZIP completed two native cold launches/reopenings and was installed locally. Windows/Linux coverage uses the actual release binaries in CI lifecycle and image-export regressions; Intel coverage uses Mac CI build, signing and packaging checks.
 
 The 2026-11-19 V0.0.7 release candidate completed **244 native checks in six groups on macOS ARM64**: closing and recovery, six export formats, cold launch/reopening from its packaged ZIP, and migration of an isolated V0.0.6 session. The archived production binary also completed the 46-language save-encoding flow with zero page exceptions. The [Mac report](docs/reviews/readmd-v007-macos-rc-2026-11-19.md) retains an initial WebKit cold-launch failure and successful same-package reruns. These checks have a defined scope; application interoperability and physical coverage on each system are recorded separately.
 
 For the initial 2026-11-19 publication, release builds and shared quality gates passed for Windows x64, Linux x64 and macOS ARM64/Intel. The published ARM64 ZIP also completed normal cold launch and reopening with the test document unchanged. This final-package evidence is separate from the earlier 244-check candidate. See the [publication report](docs/reviews/readmd-v007-published-2026-11-19.md) and [platform matrix](release/platform-matrix.json).
+
+### Rust
 
 ```sh
 cargo build --locked --release --manifest-path rust/Cargo.toml -p readmd-kernel

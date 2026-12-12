@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Mentés Markdownként",
   "ai.saveSettings": "Kapcsolati beállítások mentése",
   "ai.scopeFull": "(Teljes dokumentum)",
+  "ai.scopeExcerpt": "(Részletek)",
   "ai.scopeSelection": "(Kijelölt szöveg)",
   "ai.scopeSelectionTitle": "Csak a szerkesztőben vagy olvasóban kijelölt szöveg feldolgozása",
   "ai.searchHistory": "Keresés az előzményekben...",

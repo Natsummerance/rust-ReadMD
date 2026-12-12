@@ -234,6 +234,8 @@ test('complete-source hooks run before splitting and keep the protected preview 
 test('independent delivery additions stay pinned and cannot conceal formula or save changes',()=>{
   const preview=read('assets/js/editor/preview.js'),css=read('assets/css/panels.css');
   assert.throws(()=>previewOutsideLayout(preview.replace("snapshot.tab?.mode === 'office-preview'", "snapshot.tab?.mode !== 'office-preview'")));
+  assert.throws(()=>previewOutsideLayout(preview.replace('tab.revision === reader.revision', 'true')));
+  assert.throws(()=>previewOutsideLayout(preview.replace('tab.reviewSession?.generation === reader.generation', 'true')));
   const changedPreview=preview.replace('async function renderPreview() {','async function renderPreview() {\n  throw Error("unexpected protected change");');
   assert.notEqual(sha(previewOutsideLayout(changedPreview)),previewBaseline);
   for(const [before,after] of [

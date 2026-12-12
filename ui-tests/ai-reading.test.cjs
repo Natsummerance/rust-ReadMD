@@ -95,3 +95,64 @@ test('shared chat transport strips local metadata and rejects replies to a diffe
   await ReadMDChatStream.request(body, { onDelta: text => { answer = text; } });
   assert.equal(answer, 'hello');
 });
+
+test('one-click reading actions ground answers in just the selected text', () => {
+  const input = { text: '记忆容量 7±2', locale: 'zh-CN', language: 'en', turns: [] };
+  for (const [action, expected] of [['explain', /plain language/], ['summary', /up to three/]]) {
+    const [system, user] = reading.messages({ ...input, action });
+    assert.match(system.content, /zh-CN/);
+    assert.match(user.content, expected);
+    assert.ok(user.content.includes(input.text));
+    assert.doesNotMatch(user.content, /undefined|Translate the excerpt/);
+  }
+});
+
+const context = require('../assets/js/features/ai-context.js');
+test('chat templates never reinterpret document or question dollars and placeholders', () => {
+  const doc = '$$x$$ {prompt} $&', question = 'what is $& {doc}?';
+  assert.equal(context.fill('{doc} | {prompt}', doc, question), doc + ' | ' + question);
+});
+
+test('long chat targets include a rare match beyond the old cutoff and exact, ordered source ranges', async () => {
+  const lines = Array.from({ length: 8000 }, (_, i) => '段落 ' + i + ' ' + '工作记忆'.repeat(13));
+  lines[6871] = '## 提取失败的边界效应';
+  lines[6872] = '指标 42.7%，保持不变';
+  const source = lines.join('\r\n');
+  const result = await context.prepare(source, '如何看待提取失败的边界效应？', () => true);
+  assert.ok(source.indexOf('边界效应') > 120000);
+  assert.ok(result.partial && result.text.length < context.limit);
+  assert.match(result.text, /提取失败的边界效应\r\n指标 42.7%/);
+  assert.ok(result.text.includes(lines.at(-1)));
+  let prev = -1;
+  for (const r of result.ranges) {
+    assert.ok(r.start > prev);
+    assert.equal(source.slice(0, r.start).split('\n').length, r.line);
+    assert.equal(source.slice(r.start, r.end).trimEnd(), lines.slice(r.line - 1, r.last).join('\r\n'));
+    assert.ok(result.text.includes('[L' + r.line + '–L' + r.last + ']'));
+    prev = r.end;
+  }
+});
+
+test('short inputs pass unchanged, long single lines preserve emoji, and stale preparations produce no request', async () => {
+  const text = '甲'.repeat(2399) + '😀'.repeat(80000);
+  assert.deepEqual(await context.prepare('text', '', () => true), { text: 'text', partial: false });
+  const result = await context.prepare(text, '', () => true);
+  assert.equal(result.text, Buffer.from(result.text).toString());
+  let reads = 0;
+  assert.equal(await context.prepare(text, 'a', () => ++reads === 1), null);
+});
+
+test('chat keeps prior questions for the same target, drops oversized turns and never forwards local review data', () => {
+  const target = { tabId: 'a', generation: 5, source: 'full', text: 'selected', path: '/PRIVATE' };
+  const history = [
+    { role: 'user', content: 'a'.repeat(30000) }, { role: 'assistant', content: 'old' },
+    { role: 'user', content: 'selected: why?', question: 'why?' },
+    { role: 'assistant', content: 'answer', selectionContext: target },
+    { role: 'user', content: 'selected: how?', question: 'how?' }
+  ];
+  const wire = context.forProvider(history, { ...target });
+  assert.deepEqual(wire.map(m => m.content), ['why?', 'answer', 'selected: how?']);
+  assert.doesNotMatch(JSON.stringify(wire), /PRIVATE|selectionContext/);
+  assert.equal(context.forProvider(history, { ...target, generation: 6 })[0].content, 'selected: why?');
+  assert.equal(history[2].content, 'selected: why?');
+});

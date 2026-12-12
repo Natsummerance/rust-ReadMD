@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Lưu dưới dạng MD",
   "ai.saveSettings": "Lưu cài đặt kết nối",
   "ai.scopeFull": "(Toàn bộ tài liệu)",
+  "ai.scopeExcerpt": "(Trích đoạn)",
   "ai.scopeSelection": "(Phần văn bản đã chọn)",
   "ai.scopeSelectionTitle": "Chỉ xử lý văn bản đang được chọn trong trình soạn thảo hoặc trình đọc",
   "ai.searchHistory": "Tìm kiếm lịch sử trò chuyện...",

@@ -913,6 +913,7 @@
   "ai.saveAsMd": "另存為 MD",
   "ai.saveSettings": "儲存連接設定",
   "ai.scopeFull": "（全文）",
+  "ai.scopeExcerpt": "（節選）",
   "ai.scopeSelection": "（選中文字）",
   "ai.scopeSelectionTitle": "僅處理當前在編輯器或閱讀器中選中的文字",
   "ai.searchHistory": "搜尋歷史對話...",

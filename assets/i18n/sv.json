@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Spara som MD",
   "ai.saveSettings": "Spara anslutningsinställningar",
   "ai.scopeFull": "(fulltext)",
+  "ai.scopeExcerpt": "(Utdrag)",
   "ai.scopeSelection": "(välj text)",
   "ai.scopeSelectionTitle": "Bearbeta endast markerad text i redigeraren eller läsaren",
   "ai.searchHistory": "Sök i historiska konversationer...",

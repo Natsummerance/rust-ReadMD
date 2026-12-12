@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-version="0.0.7">
+<html lang="zh-CN" data-version="0.0.8">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,22 +9,22 @@
 <meta name="readmd-startup-probe" content="0">
 <title>ReadMD</title>
 <link rel="icon" type="image/x-icon" href="/assets/readmd.ico">
-<link rel="stylesheet" href="/assets/css/tokens.css?v=0.0.7&amp;rev=cfaa0758c762">
-<link rel="stylesheet" href="/assets/style.css?v=0.0.7&amp;rev=8f124c61bd40">
-<link rel="stylesheet" href="/assets/workspace-ui.css?v=0.0.7&amp;rev=66638534d6c1">
-<link rel="stylesheet" href="/assets/skill-workbench.css?v=0.0.7&amp;rev=64f1d7bd2a89">
-<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.7&amp;rev=fd477a9eaadf">
-<link rel="stylesheet" href="/assets/css/search.css?v=0.0.7&amp;rev=fab7df06cacb">
-<link rel="stylesheet" href="/assets/css/reader.css?v=0.0.7&amp;rev=48179f242b0b">
-<link rel="stylesheet" href="/assets/css/table-geometry.css?v=0.0.7&amp;rev=4bafe13c5e4b">
-<link rel="stylesheet" href="/assets/css/ink.css?v=0.0.7&amp;rev=52c1fc909fcf">
-<link rel="stylesheet" href="/assets/css/editor.css?v=0.0.7&amp;rev=79eaf986e9d3">
-<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.7&amp;rev=d5a89a449981">
-<link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.7&amp;rev=42e2e27ca9b9">
-<link rel="stylesheet" href="/assets/css/panels.css?v=0.0.7&amp;rev=75abeb077d1a">
-<link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.7&amp;rev=301d282ecce5">
-<link rel="stylesheet" href="/assets/css/export-html-layouts.css?v=0.0.7&amp;rev=3855e6269c0b">
-<link rel="stylesheet" href="/assets/css/pet.css?v=0.0.7&amp;rev=2c2798538f58">
+<link rel="stylesheet" href="/assets/css/tokens.css?v=0.0.8&amp;rev=cfaa0758c762">
+<link rel="stylesheet" href="/assets/style.css?v=0.0.8&amp;rev=8f124c61bd40">
+<link rel="stylesheet" href="/assets/workspace-ui.css?v=0.0.8&amp;rev=66638534d6c1">
+<link rel="stylesheet" href="/assets/skill-workbench.css?v=0.0.8&amp;rev=64f1d7bd2a89">
+<link rel="stylesheet" href="/assets/css/shell.css?v=0.0.8&amp;rev=9b417253e416">
+<link rel="stylesheet" href="/assets/css/search.css?v=0.0.8&amp;rev=fab7df06cacb">
+<link rel="stylesheet" href="/assets/css/reader.css?v=0.0.8&amp;rev=48179f242b0b">
+<link rel="stylesheet" href="/assets/css/table-geometry.css?v=0.0.8&amp;rev=4bafe13c5e4b">
+<link rel="stylesheet" href="/assets/css/ink.css?v=0.0.8&amp;rev=52c1fc909fcf">
+<link rel="stylesheet" href="/assets/css/editor.css?v=0.0.8&amp;rev=79eaf986e9d3">
+<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.8&amp;rev=344023c94f88">
+<link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.8&amp;rev=42e2e27ca9b9">
+<link rel="stylesheet" href="/assets/css/panels.css?v=0.0.8&amp;rev=0b242bd9ff27">
+<link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.8&amp;rev=58c0f508974d">
+<link rel="stylesheet" href="/assets/css/export-html-layouts.css?v=0.0.8&amp;rev=3855e6269c0b">
+<link rel="stylesheet" href="/assets/css/pet.css?v=0.0.8&amp;rev=2c2798538f58">
 </head>
 <body class="shell-single-chrome">
 <header id="app-titlebar" class="app-titlebar">
@@ -210,7 +210,7 @@
         <button id="btn-assoc" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9l5 5v11H5zm9 0v5h5m-10 5 2 2 4-4"/></svg><span data-i18n="menu.assoc">设为默认</span></button>
         <button id="btn-autostart" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9m-4-7a8 8 0 1 0 8 0"/></svg><span data-i18n="menu.autoStart">开机自启</span><em id="autostart-status-label" data-i18n="app.disabled">未开启</em></button>
         <button id="btn-close-to-tray" class="side-action hidden" type="button" role="switch" aria-checked="true"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zm4 14h8m-4-12v6m-2-2 2 2 2-2"/></svg><span data-i18n="window.closeToTray">关闭时驻留托盘</span><em id="close-to-tray-status"></em></button>
-        <button id="btn-check-update" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11a7 7 0 1 0-2 6m2-10v4h-4m3 4v5m-2-2 2 2 2-2"/></svg><span data-i18n="menu.checkUpdate">检查更新</span><em id="menu-version-label">v0.0.7</em><i id="update-menu-dot" class="update-dot hidden"></i></button>
+        <button id="btn-check-update" class="side-action" type="button"><svg class="side-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11a7 7 0 1 0-2 6m2-10v4h-4m3 4v5m-2-2 2 2 2-2"/></svg><span data-i18n="menu.checkUpdate">检查更新</span><em id="menu-version-label">v0.0.8</em><i id="update-menu-dot" class="update-dot hidden"></i></button>
       </div>
     </section>
     <div id="statusbar" class="hidden" role="group" tabindex="-1" data-i18n-aria="pm.details" aria-label="详情">
@@ -221,7 +221,7 @@
         <span id="status-encoding"></span>
       </div>
       <div class="statusbar-left-group">
-        <span id="status-version" class="status-version" hidden title="ReadMD 当前版本" data-i18n-title="status.version">v0.0.7</span>
+        <span id="status-version" class="status-version" hidden title="ReadMD 当前版本" data-i18n-title="status.version">v0.0.8</span>
         <button id="status-pagination" type="button" class="status-pagination hidden" title="点击切换阅读模式" data-i18n-title="pagination.switchModeTitle"></button>
         <span id="status-left" hidden></span>
       </div>
@@ -498,7 +498,7 @@
       <div class="ai-context-strip">
         <span class="ai-context-dot"></span><span id="ai-context-file"></span>
         <span id="ai-context-excerpt" dir="auto" hidden></span>
-        <button type="button" class="tb-btn icon" id="ai-context-clear" hidden>
+        <button type="button" class="tb-btn icon" id="ai-context-clear" data-i18n-aria="pm.clear" data-i18n-title="pm.clear" hidden>
           <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
@@ -1784,7 +1784,7 @@
   </div>
 </div>
 
-<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=bd8b04161540"></script>
+<script defer src="/assets/readmd.boot.js?v=0.0.8&amp;rev=7e94323e2c7b"></script>
 <script defer src="/assets/js/platform/harmony.js?v=0.0.5"></script>
 </body>
 </html>

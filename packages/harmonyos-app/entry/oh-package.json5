@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "ReadMD HarmonyOS entry module",
   "license": "MIT",
   "dependencies": {"libreadmd_bridge.so":"file:./src/main/cpp/types/libreadmd_bridge"}

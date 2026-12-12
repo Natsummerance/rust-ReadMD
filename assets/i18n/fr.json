@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Enregistrer sous MD",
   "ai.saveSettings": "Enregistrer les paramètres de connexion",
   "ai.scopeFull": "(texte intégral)",
+  "ai.scopeExcerpt": "(Extraits)",
   "ai.scopeSelection": "(sélectionner le texte)",
   "ai.scopeSelectionTitle": "Traiter uniquement le texte actuellement sélectionné dans l'éditeur ou le lecteur",
   "ai.searchHistory": "Rechercher des conversations historiques...",

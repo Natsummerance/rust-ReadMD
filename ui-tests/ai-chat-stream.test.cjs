@@ -83,7 +83,7 @@ function chatFixture(options = {}) {
  const review = {capture:async tab=>({content:tab.original,editGeneration:tab.editGeneration,generation:1}),cancelAi:async id=>{cancelled.push(id);return 'cancelled';}};
  const window = {i18n:{t:key=>key},addEventListener(){},ReadMDReview:review,
   ReadMDTask:{newTaskId:()=>taskId,run:(_name,callback)=>callback()}};
- const context = vm.createContext({window,document,state,ReadMDReview:review,DOMException,TextDecoder,crypto:require('node:crypto').webcrypto,
+ const context = vm.createContext({window,document,state,ReadMDAiContext:require('../assets/js/features/ai-context.js'),ReadMDReview:review,DOMException,TextDecoder,crypto:require('node:crypto').webcrypto,
   AbortController:class {constructor(){const control = trackedController();controllers.push(control);return control;}},setTimeout,clearTimeout,
   $:id=>nodes.get(id) || null,_t:key=>key,getActiveTab:()=>state.tabs.find(tab=>tab.id === state.activeTabId),
   confirmAction:async()=>true,

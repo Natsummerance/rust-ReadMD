@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Salva come MD",
   "ai.saveSettings": "Salva impostazioni",
   "ai.scopeFull": "(Intero documento)",
+  "ai.scopeExcerpt": "(Estratti)",
   "ai.scopeSelection": "(Selezione)",
   "ai.scopeSelectionTitle": "Elabora solo il testo selezionato nell'editor o nel visualizzatore",
   "ai.searchHistory": "Cerca nella cronologia chat...",

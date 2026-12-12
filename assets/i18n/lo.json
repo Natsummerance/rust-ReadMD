@@ -913,6 +913,7 @@
   "ai.saveAsMd": "ບັນທຶກເປັນ MD",
   "ai.saveSettings": "ບັນທຶກການຕັ້ງຄ່າການເຊື່ອມຕໍ່",
   "ai.scopeFull": "(ຂໍ້ຄວາມເຕັມ)",
+  "ai.scopeExcerpt": "(ບາງຕອນ)",
   "ai.scopeSelection": "(ເລືອກຂໍ້ຄວາມ)",
   "ai.scopeSelectionTitle": "ພຽງແຕ່ປະມວນຜົນຂໍ້ຄວາມທີ່ເລືອກຢູ່ໃນຕົວແກ້ໄຂຫຼືຜູ້ອ່ານ",
   "ai.searchHistory": "ຊອກຫາການສົນທະນາປະຫວັດສາດ...",

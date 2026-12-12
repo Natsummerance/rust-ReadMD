@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Salvați ca MD",
   "ai.saveSettings": "Salvați setările de conexiune",
   "ai.scopeFull": "(text integral)",
+  "ai.scopeExcerpt": "(Fragmente)",
   "ai.scopeSelection": "(selectați text)",
   "ai.scopeSelectionTitle": "Procesați numai textul selectat în prezent în editor sau cititor",
   "ai.searchHistory": "Căutați conversații istorice...",

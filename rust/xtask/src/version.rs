@@ -310,6 +310,9 @@ fn build_plan(root: &Path, v: &str) -> Result<Plan, String> {
     if let Some(t) = read_text(&root.join("packages/vscode-extension/README.md")) {
         let new = sub(&t.original, r"(# ReadMD for VS Code · V)[0-9a-zA-Z.-]+(?: [^\n]+)?", &format!("${{1}}{v}"));
         let new = sub(&new, r"(readmd-vscode-)[0-9a-zA-Z.-]+(?:\.vsix)", &format!("${{1}}{v}.vsix"));
+        // The README distributed inside the VSIX must link to that same
+        // release, even while the website advertises the previous version.
+        let new = sub(&new, r"(rust-ReadMD/(?:releases/(?:tag|download)|blob)/V|ReadMD V|完整 V)\d+\.\d+\.\d+", &format!("${{1}}{v}"));
         plan.push_if_changed(&t, new);
     }
     json_version(&mut plan, &root.join("packages/harmonyos-app/package.json"), v);
@@ -476,6 +479,7 @@ mod tests {
         write("website/release.json", r#"{"stable":"0.0.6"}"#);
         let published = "[VSIX](https://example.test/releases/download/V0.0.6/readmd-vscode-0.0.6.vsix)\n";
         write("README.md", published);
+        write("packages/vscode-extension/README.md", "[ReadMD V0.0.6](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.6/readmd-vscode-0.0.6.vsix)");
         write("website/public/index.html", published);
         write("website/public/release-notes/index.html", r#"<script type="application/ld+json">{"artifactSection":"v0.0.5"}</script><a href="https://example.test/releases/tag/V0.0.5">History</a>"#);
         write("website/public/_headers", "/*\n  Content-Security-Policy: script-src 'self' 'sha256-english' 'sha256-chinese'\n");
@@ -493,6 +497,8 @@ mod tests {
         assert!(plan.misses.is_empty(), "{:?}", plan.misses);
         let planned = |rel: &str| plan.changes.iter().find(|change| change.path == root.join(rel)).map(|change| change.content.as_str());
         assert!(planned("README.md").is_none());
+        assert_eq!(planned("packages/vscode-extension/README.md").unwrap().trim(),
+            "[ReadMD V0.0.7](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix)");
         assert!(planned("website/public/index.html").is_none());
         assert!(!plan.changes.iter().any(|change| change.path.starts_with(root.join("website/public"))),
             "An application candidate must not rewrite published website output or CSP");

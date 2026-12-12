@@ -15,7 +15,7 @@
 
  長文件語意分頁 · 非破壞顯示修復 · Office/PDF 原版閱讀與擷取 · 表格編輯與出版 · AI 審閱 · VS Code / MCP
 
- [官網](https://rust.readmd.asia) ｜ [V0.0.7 發行說明](release/release_notes.md) ｜ [贊助支持](https://ifdian.net/a/natsummerance)
+ [官網](https://rust.readmd.asia) ｜ [V0.0.8 發行說明](release/release_notes.md) ｜ [贊助支持](https://ifdian.net/a/natsummerance)
 
  [![platform](https://img.shields.io/badge/Windows%2010%2F11%20%7C%20macOS%2013%2B%20%7C%20Linux-blue)](#下載與安裝)
  [![i18n](https://img.shields.io/badge/languages-46-orange)](docs/i18n-language-reference.md)
@@ -37,40 +37,29 @@ ReadMD 將閱讀、編輯、格式轉換與出版放在同一個本機工作流�
 | 希望 AI 協助修改 | 明確選擇連線與模型，逐區塊審閱修改，保留草稿與復原記錄 |
 | 在編輯器或 AI 用戶端中工作 | 使用配套 VS Code 擴充套件和 Rust stdio MCP 入口 |
 
-## V0.0.7 更新
+## V0.0.8 更新
 
-- **先閱讀，再擷取**：PDF 預設進入原版頁面閱讀；DOCX／PPTX 新增唯讀原排版閱讀。擷取時回報格式損失，保護原始檔與既有同名 Markdown。
-- **表格與出版**：新增矩形合併、分割、儲存格屬性、列高欄寬及合併區域貼上；PDF／DOCX／PPTX 輸出保留各自支援的表格版面。
-- **儲存與復原**：改善連續關閉分頁、編碼確認、圖片與歷史跨目錄另存、待審修改撤回、批次轉換回執及媒體工作續作。
-- **共享審閱與繪圖**：衝突建議可對照原文、目前內容與建議手動合併；繪圖儲存為 SVG，支援重開、復原及草稿恢復。
-- **開發者與 AI**：多檔 OpenAPI 本機引用與更新共用產生服務；來源變更會讓舊預覽失效。聊天取消、失敗及隱私模式採用一致的歷史儲存規則。 發行收尾亦涵蓋 SSE 接收停滯時的取消，以及 Office 固定相依套件授權通知的完整性。
+選取陌生的詞句，按一下 **解釋**，就能在原處繼續提問。翻譯預設使用介面語言，也能臨時切換。單純選取文字不會傳送內容。
 
-詳見[本版說明](release/release_notes.md)；[歷次更新](RELEASE_NOTES.md)保留舊版記錄。
-
-本次同版更新加入五套原生 PPTX 設計：**合流、萬象光場、浮光、液相、在場**，正文與表格以可編輯物件寫入，保留各套設計的原生背景與可用動畫。HTML 提供**出版閱讀、技術文件、長文雜誌**三種連續閱讀版式，預覽與獨立檔案共用正文、目錄、排印及寬表格處理。見[範本說明](rust/readmd-kernel/templates/pptx/README.md)。
-
-此前排版发布的全部 10 份桌面／整合資產由同一原始碼提交 [`43905601f2a0ae747f4000aad8e69a80e955ce7c`](https://github.com/Natsummerance/rust-ReadMD/tree/43905601f2a0ae747f4000aad8e69a80e955ce7c) 建置；[對應原始碼 ZIP](https://github.com/Natsummerance/rust-ReadMD/archive/43905601f2a0ae747f4000aad8e69a80e955ce7c.zip) · [本次發行 CI](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44669807015)。原 `V0.0.7` 標籤保留首次發行時的提交，本輪原始碼請使用這裡的固定連結。
-
-<!-- readmd-autopublish:start -->
-本輪圖表閱讀介面與 AI 修復已自動發行。全部十份桌面／整合套件來自同一完整原始碼 [`f6267fdf820135bcb2b2f2dd56313e0ee2160646`](https://github.com/Natsummerance/rust-ReadMD/tree/f6267fdf820135bcb2b2f2dd56313e0ee2160646)；[發行 CI](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44750315786) 與 [PET 三系統檢查](https://github.com/Natsummerance/rust-ReadMD/actions/runs/44750341039) 均通過。應用程式維持 0.0.7，隨包伴讀元件為 1.0.2。
-<!-- readmd-autopublish:end -->
-
-本輪原始碼讓閱讀中的圖表直接融入正文，原始碼與複製控制項預設摺疊。繪製失敗時提供錯誤定位和本機修復預覽；使用者可主動把目前圖表及診斷傳給已設定的 AI，產生可編輯候選，先預覽再提出待審修改，最後明確儲存。
+- **閱讀工具**　在選取處翻譯、解釋、整理重點或追問，關閉浮窗即可繼續閱讀。
+- **隨文註記**　將原句和想法存為 Markdown 註腳。閱讀時確認才寫入，編輯預覽中先保留為草稿。
+- **長文問答**　超過長度上限時，依問題找出相關段落，標示行號與節選範圍。套用這類回答會另開副本。
+- **桌面介面**　統一閱讀、編輯、側欄及工具對話框的圖示、間距與鍵盤焦點，改善小視窗配置。
 
 ## 下載與安裝
 
-桌面套件、擴充套件及 MCP 設定套件統一為 **V0.0.7**。[全部檔案與 SHA-256](https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7)。
+[全部檔案與 SHA-256](https://github.com/Natsummerance/rust-ReadMD/releases/latest)
 
 | 平台 | 下載 | 安裝說明 |
 | --- | --- | --- |
-| Windows 10/11 x64 | [安裝版](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMDSetup-windows-x64.exe) · [可攜 ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-windows-x64.zip) | 完整解壓縮並保留 assets 與執行階段程式庫，再執行 `ReadMD.exe`；需要 WebView2 |
-| macOS 13+ · Apple Silicon | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.zip) | 將 `ReadMD.app` 移至「應用程式」；見 [Mac 安裝說明](release/macos-install.md) |
-| macOS 13+ · Intel | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.zip) | 選擇 x64 套件，使用系統 WebKit |
-| Linux x86_64 | [DEB](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.deb) · [tar.gz](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.tar.gz) | 需要 GTK3、WebKitGTK 4.1 等系統程式庫；DEB 列出所需相依套件 |
-| VS Code／相容編輯器 | [readmd-vscode-0.0.7.vsix](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix) | 安裝桌面端後，選擇「從 VSIX 安裝」；見[擴充套件說明](packages/vscode-extension/README.md) |
-| MCP 用戶端 | [readmd-mcp-server-0.0.7.zip](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-mcp-server-0.0.7.zip) | 文件與連線範本；核心使用已安裝桌面程式的 `--mcp` 入口 |
+| Windows 10/11 x64 | [安裝版](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMDSetup-windows-x64.exe) · [可攜 ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-windows-x64.zip) | 完整解壓縮並保留 assets 與執行階段程式庫，再執行 `ReadMD.exe`；需要 WebView2 |
+| macOS 13+ · Apple Silicon | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-arm64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-arm64.zip) | 將 `ReadMD.app` 移至「應用程式」；見 [Mac 安裝說明](release/macos-install.md) |
+| macOS 13+ · Intel | [DMG](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-x64.dmg) · [ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-macos-x64.zip) | 選擇 x64 套件，使用系統 WebKit |
+| Linux x86_64 | [DEB](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-linux-x86_64.deb) · [tar.gz](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/ReadMD-linux-x86_64.tar.gz) | 需要 GTK3、WebKitGTK 4.1 等系統程式庫；DEB 列出所需相依套件 |
+| VS Code／相容編輯器 | [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/latest) | 安裝桌面端後，選擇「從 VSIX 安裝」；見[擴充套件說明](packages/vscode-extension/README.md) |
+| MCP 用戶端 | [MCP ZIP](https://github.com/Natsummerance/rust-ReadMD/releases/latest) | 文件與連線範本；核心使用已安裝桌面程式的 `--mcp` 入口 |
 
-下載後可用 [SHA256SUMS.txt](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/SHA256SUMS.txt) 核對檔案。替換舊版前先結束應用程式，個人文件無需移動。
+下載後可用 [SHA256SUMS.txt](https://github.com/Natsummerance/rust-ReadMD/releases/latest/download/SHA256SUMS.txt) 核對檔案。替換舊版前先結束應用程式，個人文件無需移動。
 
 Mac 套件採用**免費 ad hoc 簽署，未使用 Developer ID，未經 Apple 公證**。首次開啟可能遭 Gatekeeper 阻擋；依[安裝說明](release/macos-install.md)在「系統設定 → 隱私權與安全性」中允許 ReadMD 開啟。
 
@@ -94,7 +83,7 @@ PDF 預設以閱讀模式開啟；選擇「編輯原 PDF」後可進行支援的
 
 ## VS Code 與 MCP
 
-安裝 [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix) 後，使用命令選擇區中的 ReadMD 命令進行預覽、修復、轉換、匯出、工作區搜尋與 OpenAPI 文件更新。需要時將 `readmd.executablePath` 設為桌面執行檔的絕對路徑。行內 AI 補全預設關閉，可在信任的工作區啟用。詳見[擴充套件文件](packages/vscode-extension/README.md)。
+安裝 [VSIX](https://github.com/Natsummerance/rust-ReadMD/releases/latest) 後，使用命令選擇區中的 ReadMD 命令進行預覽、修復、轉換、匯出、工作區搜尋與 OpenAPI 文件更新。需要時將 `readmd.executablePath` 設為桌面執行檔的絕對路徑。行內 AI 補全預設關閉，可在信任的工作區啟用。詳見[擴充套件文件](packages/vscode-extension/README.md)。
 
 MCP 與桌面共用 Rust 核心，不需要 Python。將以下 `command` 換成實際執行檔的絕對路徑：
 
@@ -113,11 +102,15 @@ macOS 通常為 `/Applications/ReadMD.app/Contents/MacOS/ReadMD`；Windows 使�
 
 ## 驗證與原始碼
 
+### V0.0.7 · 歷史紀錄
+
 此前排版发布的正式 Apple Silicon ZIP 已在本機完成兩次原生冷啟動／重開，並更新安裝。Windows／Linux 由 CI 中實際發行執行檔的生命週期與圖像匯出回歸涵蓋；Intel 由 Mac CI 建置、簽章及封裝檢查涵蓋。
 
 2026-11-19 首次發行的 Mac 本機候選版在 ARM64 上完成六組共 **244 項原生檢查**，涵蓋關閉與復原、六格式匯出、候選版 ZIP 冷啟動／重開及 V0.0.6 隔離工作階段升級；另使用封存套件中的正式執行檔完成 46 語言的儲存編碼流程，頁面例外為 0。[Mac 驗證記錄](docs/reviews/readmd-v007-macos-rc-2026-11-19.md)保留一次 WebKit 冷啟動首敗與同包複測結果。這些檢查範圍與跨應用相容性、各系統實機覆蓋分別記錄。
 
 2026-11-19 首次發行時，Windows x64、Linux x64、macOS ARM64／Intel 的發行建置與共用品質檢查已通過。該次正式 ARM64 下載 ZIP 另完成正常系統冷啟動與重開，原測試文件位元組保持；本次正式套件與早期 244 項候選版檢查分別記錄。見[發行驗證記錄](docs/reviews/readmd-v007-published-2026-11-19.md)與[平台矩陣](release/platform-matrix.json)。
+
+### Rust
 
 ```sh
 cargo build --locked --release --manifest-path rust/Cargo.toml -p readmd-kernel

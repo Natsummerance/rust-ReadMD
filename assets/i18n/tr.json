@@ -913,6 +913,7 @@
   "ai.saveAsMd": "MD Olarak Kaydet",
   "ai.saveSettings": "Bağlantı Ayarlarını Kaydet",
   "ai.scopeFull": "(Tüm Belge)",
+  "ai.scopeExcerpt": "(Alıntılar)",
   "ai.scopeSelection": "(Seçili Metin)",
   "ai.scopeSelectionTitle": "Yalnızca düzenleyicide veya okuyucuda seçilmiş metni işle",
   "ai.searchHistory": "Sohbet geçmişinde ara...",

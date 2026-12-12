@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Зберегти як MD",
   "ai.saveSettings": "Зберегти налаштування підключення",
   "ai.scopeFull": "(Увесь документ)",
+  "ai.scopeExcerpt": "(Уривки)",
   "ai.scopeSelection": "(Виділений текст)",
   "ai.scopeSelectionTitle": "Обробляти лише поточний виділений у редакторі або читачі текст",
   "ai.searchHistory": "Пошук сеансів...",

@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Lagre som MD",
   "ai.saveSettings": "Lagre tilkoblingsinnstillinger",
   "ai.scopeFull": "(fulltekst)",
+  "ai.scopeExcerpt": "(Utdrag)",
   "ai.scopeSelection": "(velg tekst)",
   "ai.scopeSelectionTitle": "Behandle kun valgt tekst i redigerer eller leser",
   "ai.searchHistory": "Søk i historiske samtaler...",

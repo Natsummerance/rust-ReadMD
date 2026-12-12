@@ -917,6 +917,7 @@
   "ai.saveAsMd": "Save as MD",
   "ai.saveSettings": "Save Settings",
   "ai.scopeFull": "(Full Document)",
+  "ai.scopeExcerpt": "(Excerpts)",
   "ai.scopeSelection": "(Selection)",
   "ai.scopeSelectionTitle": "Only process currently selected text in editor or reader",
   "ai.searchHistory": "Search chat history...",

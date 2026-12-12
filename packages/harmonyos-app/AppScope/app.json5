@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "io.github.natsummerance.readmd",
     "vendor": "Natsummerance",
-    "versionCode": 7,
-    "versionName": "0.0.7",
+    "versionCode": 8,
+    "versionName": "0.0.8",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

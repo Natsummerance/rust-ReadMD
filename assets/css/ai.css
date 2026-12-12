@@ -20,6 +20,7 @@
   padding: 2px;
   -webkit-app-region: no-drag;
 }
+#rd-selection:not(.is-open) > .rd-select-row { flex-wrap: wrap; justify-content: center; }
 #rd-selection.is-open { width: 374px; padding: 4px 12px 8px; }
 #rd-selection[hidden], #rd-selection [hidden] { display: none; }
 #rd-selection :is(button, textarea, select) { box-sizing: border-box; font: inherit; color: inherit; border: 0; background: transparent; margin: 0; }

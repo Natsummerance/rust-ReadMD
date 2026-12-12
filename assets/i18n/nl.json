@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Opslaan als MD",
   "ai.saveSettings": "Instellingen opslaan",
   "ai.scopeFull": "(Volledig document)",
+  "ai.scopeExcerpt": "(Fragmenten)",
   "ai.scopeSelection": "(Selectie)",
   "ai.scopeSelectionTitle": "Alleen de momenteel geselecteerde tekst in de editor of lezer verwerken",
   "ai.searchHistory": "Chatgeschiedenis zoeken...",

@@ -7,6 +7,8 @@
   if (!enabled) return;
   const t = key => i18n.t(key);
   const icons = {
+    explain: '<path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4M12 17v-6m-2-2 2 2 2-2"/>',
+    summary: '<path d="M9 5h12M9 12h9M9 19h10M3 5h1m-1 7h1m-1 7h1"/>',
     translate: '<path d="M3 5h10M8 3v2m3 0c-1 5-4 8-8 10m2-7c1 2 3 4 6 5m1 8 4.5-11L21 21m-7-4h5"/>',
     note: '<path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 8-8a2 2 0 0 1 3 3l-8 8Z"/>',
     ask: '<path d="M20 11v5a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7M17 2l1.4 3.6L22 7l-3.6 1.4L17 12l-1.4-3.6L12 7l3.6-1.4Z"/>',
@@ -172,9 +174,10 @@
     s.box.append(field, row);
     update(); place(s); field.focus({ preventScroll: true });
   }
-  function chat(s, translate) {
+  const readingActions = { translate: 'reading.translate', explain: 'ai.explain', summary: 'ai.action.summary', ask: 'reading.ask' };
+  function chat(s, initial) {
     if (!current(s) || moduleBlocked('ai')) return;
-    const { title, status } = expand(s, translate ? 'reading.translate' : 'reading.ask');
+    const { title, status } = expand(s, readingActions[initial]);
     const history = node('div', 'history'), row = node('div', 'row');
     const question = node('textarea', 'question');
     question.rows = 1; question.dir = 'auto'; question.maxLength = 4000;
@@ -187,7 +190,7 @@
     });
     let turns = [], last, pending;
     const languages = node('select', 'language');
-    if (translate) {
+    if (initial === 'translate') {
       for (const [id, lang] of Object.entries(i18n.meta)) languages.add(new Option(lang.native, id));
       languages.value = s.language;
       languages.setAttribute('aria-label', t('menu.lang'));
@@ -219,7 +222,12 @@
       history.scrollTop = history.scrollHeight;
       try {
         const result = await ReadMDReading.ask({ input, signal: controller.signal, current: () => current(s),
-          onDelta(value) { status.textContent = ''; answer.textContent = value; } });
+          onDelta(value) {
+            const follow = history.scrollHeight - history.clientHeight - history.scrollTop < 40;
+            status.textContent = '';
+            answer.textContent = value;
+            if (follow) history.scrollTop = history.scrollHeight;
+          } });
         if (!current(s)) return;
         pending = null; busy(false);
         turns.push({ prompt: ReadMDReading.prompt(input), answer: result });
@@ -255,7 +263,7 @@
     feedback.append(status, settings, retry);
     row.append(question, send, stop);
     s.box.append(history, feedback, row); busy(false); place(s);
-    if (translate) void run('translate'); else question.focus({ preventScroll: true });
+    if (initial === 'ask') question.focus({ preventScroll: true }); else void run(initial);
   }
   function show() {
     const selected = window.getSelection();
@@ -283,9 +291,10 @@
     const s = start(root, range, text);
     if (!s) return;
     const bar = node('div', 'row');
-    bar.append(button('translate', 'reading.translate', () => chat(s, true)));
+    const action = name => button(name, readingActions[name], () => chat(s, name));
+    bar.append(action('translate'), action('explain'), action('summary'));
     if (canNote(s)) bar.append(button('note', 'reading.note', () => note(s)));
-    bar.append(button('ask', 'reading.ask', () => chat(s, false)), button('copy', 'editor.copy', () => copyText(text)));
+    bar.append(action('ask'), button('copy', 'editor.copy', () => copyText(text)));
     s.box.append(bar); place(s);
   }
   function queue() {

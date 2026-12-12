@@ -105,6 +105,27 @@ async function main() {
     assert.equal(await page.locator('#rd-selection').count(), 0);
     assert.equal(fs.readFileSync(file, 'utf8'), revised);
     check('stop cancels the real server stream, escape closes without changes');
+    for (const [action, instruction] of [['explain', /plain language/], ['summary', /three short/]]) {
+      const start = requests.length;
+      await select(); mode = 'json'; await press(action);
+      await page.locator('.rd-select-actions').waitFor({ timeout: 4000 });
+      assert.equal(requests.length, start + 1);
+      const payload = JSON.stringify(requests[start]);
+      assert.match(payload, instruction);
+      assert.match(payload, /short-term memory/);
+      assert.doesNotMatch(payload, /PRIVATE_CONTROL|第一处|第二处|修订批注/);
+      assert.equal(await page.locator('#ai-panel').isVisible(), false);
+      mode = 'follow';
+      await page.locator('.rd-select-question').fill('能举个例子吗？');
+      await page.locator('.rd-select-question').press('Enter');
+      await until(async () => await page.locator('.rd-select-actions').count() === 2, action + ' follow-up');
+      assert.match(JSON.stringify(requests[start + 1]), /能举个例子吗/);
+      assert.match(JSON.stringify(requests[start + 1]), /mémoire à court terme/);
+      assert.doesNotMatch(JSON.stringify(requests[start + 1]), /PRIVATE_CONTROL/);
+      await press('close');
+      assert.equal(fs.readFileSync(file, 'utf8'), revised);
+      check(action + ' stays inline with an isolated follow-up and unchanged source');
+    }
     const marker = page.locator('#content .rd-fnref a');
     await page.evaluate(() => { getSelection().removeAllRanges(); document.body.dataset.theme = 'dark'; });
     await page.setViewportSize({ width: 1024, height: 680 });
@@ -131,7 +152,7 @@ async function main() {
     check('assistant shows selected quote and returns to whole document on explicit clear');
 
     await page.evaluate(() => { document.body.dataset.theme = 'sepia'; });
-    await select(); await press('ask');
+    await select(); mode = 'stream'; await press('ask');
     await page.locator('.rd-select-question').fill('第一问');
     await page.locator('.rd-select-question').press('Enter');
     await until(async () => (await page.locator('.rd-select-answer').textContent()) === '短时', 'switch test');
@@ -182,6 +203,43 @@ async function main() {
     assert.equal(fs.readFileSync(file, 'utf8'), revised + 'external\r\n');
     assert.equal(await field.inputValue(), '不覆盖外部改动');
     check('external modification blocks note write and keeps the typed thought');
+    await press('close');
+    const longFile = path.join(path.dirname(file), '长文.md');
+    const body = '# 课堂笔记\n\n' + ('记忆实验记录。'.repeat(135) + '\n\n').repeat(171) +
+      '## 再认线索\n\n样本代号 RT-4852。\n\n' + ('课堂讨论。'.repeat(145) + '\n\n').repeat(152) + '课程结束。';
+    fs.writeFileSync(longFile, body);
+    await page.evaluate(async f => { await loadFile(f); await loadAiConfig(); }, longFile);
+    const before = requests.length;
+    mode = 'json';
+    await page.locator('#btn-ai').click();
+    await page.locator('#ai-prompt').fill('再认线索这一节使用的样本代号是什么？');
+    await page.locator('#ai-run').click();
+    await until(() => requests.length > before, 'long document sent', 8000);
+    await until(() => page.evaluate(() => !state.ai.busy && !state.ai.preparing), 'long document reply');
+    const payload = JSON.stringify(requests[before]);
+    assert.match(payload, /Partial source excerpts/);
+    assert.match(payload, /RT-4852/);
+    assert.doesNotMatch(payload, /PRIVATE_CONTROL/);
+    assert.ok(payload.length < 125000);
+    assert.equal(payload.split('RT-4852').length, 2);
+    assert.doesNotMatch(requests[before].find(m => m.role === 'system').content, /RT-4852/);
+    assert.equal(await page.evaluate(() => state.ai.lastSelection?.partial), true);
+    assert.equal(await page.evaluate(() => $('ai-output').innerText.includes(i18n.t('ai.scopeExcerpt'))), true);
+    await page.locator('#ai-prompt').fill('它有什么作用？');
+    await page.locator('#ai-run').click();
+    await until(() => requests.length > before + 1, 'follow-up sent', 8000);
+    await until(() => page.evaluate(() => !state.ai.busy && !state.ai.preparing), 'follow-up reply');
+    const follow = JSON.stringify(requests[before + 1]);
+    assert.equal(follow.split('RT-4852').length, 2);
+    assert.match(follow, /使用的样本代号是什么/);
+    assert.match(follow, /它有什么作用/);
+    assert.ok(follow.length < 125000);
+    const sourceId = await page.evaluate(() => state.activeTabId);
+    await page.evaluate(() => applyAi());
+    assert.notEqual(await page.evaluate(() => state.activeTabId), sourceId);
+    assert.equal(fs.readFileSync(longFile, 'utf8'), body);
+    assert.equal(fs.readFileSync(file, 'utf8'), revised + 'external\r\n');
+    check('long document locates a middle passage, labels excerpts and applies only to a separate copy');
     assert.deepEqual(app.errors, []); report.passed = true;
   } finally {
     if (app) {

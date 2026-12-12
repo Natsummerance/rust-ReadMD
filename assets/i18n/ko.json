@@ -913,6 +913,7 @@
   "ai.saveAsMd": "MD로 저장",
   "ai.saveSettings": "연결 설정 저장",
   "ai.scopeFull": "(전체 텍스트)",
+  "ai.scopeExcerpt": "(발췌)",
   "ai.scopeSelection": "(텍스트 선택)",
   "ai.scopeSelectionTitle": "편집기 또는 뷰어에서 현재 선택한 텍스트만 처리",
   "ai.searchHistory": "과거 대화 검색...",

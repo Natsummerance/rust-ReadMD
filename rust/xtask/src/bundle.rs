@@ -60,6 +60,7 @@ pub const SOURCES: &[&str] = &[
     "js/features/ai-harness.js",
     "js/features/ai-chat-stream.js",
     "js/features/document-refactor.js",
+    "js/features/ai-context.js",
     "js/features/ai.js",
     "js/features/ai-reading.js",
     "js/reader/reading-notes.js",

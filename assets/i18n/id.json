@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Simpan sebagai MD",
   "ai.saveSettings": "Simpan Pengaturan Koneksi",
   "ai.scopeFull": "(Seluruh Dokumen)",
+  "ai.scopeExcerpt": "(Cuplikan)",
   "ai.scopeSelection": "(Teks Terpilih)",
   "ai.scopeSelectionTitle": "Hanya proses teks yang dipilih di editor atau pembaca saat ini",
   "ai.searchHistory": "Cari riwayat percakapan...",

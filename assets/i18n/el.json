@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Αποθήκευση ως αρχείο Markdown (.md)",
   "ai.saveSettings": "Αποθήκευση ρυθμίσεων",
   "ai.scopeFull": "Πλήρες έγγραφο",
+  "ai.scopeExcerpt": "(Αποσπάσματα)",
   "ai.scopeSelection": "Επιλεγμένο κείμενο",
   "ai.scopeSelectionTitle": "Επεξεργάζεται μόνο το επιλεγμένο κείμενο στον επεξεργαστή ή την προβολή",
   "ai.searchHistory": "Αναζήτηση ιστορικού...",

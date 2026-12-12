@@ -917,6 +917,7 @@
   "ai.saveAsMd": "另存为 MD",
   "ai.saveSettings": "保存连接设置",
   "ai.scopeFull": "（全文）",
+  "ai.scopeExcerpt": "（节选）",
   "ai.scopeSelection": "（选中文字）",
   "ai.scopeSelectionTitle": "仅处理当前在编辑器或阅读器中选中的文本",
   "ai.searchHistory": "搜索历史会话...",

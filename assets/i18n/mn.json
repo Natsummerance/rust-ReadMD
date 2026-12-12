@@ -913,6 +913,7 @@
   "ai.saveAsMd": "MD болгон хадгалах",
   "ai.saveSettings": "Холболтын тохиргоог хадгалах",
   "ai.scopeFull": "(Бүх эх бичвэр)",
+  "ai.scopeExcerpt": "(Эшлэлүүд)",
   "ai.scopeSelection": "(Сонгосон хэсэг)",
   "ai.scopeSelectionTitle": "Зөвхөн засах эсвэл унших програмаар сонгогдсон текст болгож боловсруулна",
   "ai.searchHistory": "Түүхэн яриа хайх...",

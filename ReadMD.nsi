@@ -6,7 +6,7 @@
 !include "LogicLib.nsh"
 !include "installer\capability-components.nsh"
 !ifndef APP_VERSION
-  !define APP_VERSION "0.0.7"
+  !define APP_VERSION "0.0.8"
 !endif
 
 Name "ReadMD"

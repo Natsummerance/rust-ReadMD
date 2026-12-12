@@ -913,6 +913,7 @@
   "ai.saveAsMd": "एमडी के रूप में सहेजें",
   "ai.saveSettings": "कनेक्शन सेटिंग्स सहेजें",
   "ai.scopeFull": "(पूर्ण पाठ)",
+  "ai.scopeExcerpt": "(अंश)",
   "ai.scopeSelection": "(पाठ चुनें)",
   "ai.scopeSelectionTitle": "केवल संपादक या रीडर में वर्तमान में चयनित टेक्स्ट को प्रोसेस करें",
   "ai.searchHistory": "ऐतिहासिक वार्तालाप खोजें...",

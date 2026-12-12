@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Sábháil mar MD",
   "ai.saveSettings": "Sábháil socruithe ceangail",
   "ai.scopeFull": "(téacs iomlán)",
+  "ai.scopeExcerpt": "(Sleachta)",
   "ai.scopeSelection": "(roghnaigh téacs)",
   "ai.scopeSelectionTitle": "Process only the selected text in the editor or reader",
   "ai.searchHistory": "Cuardaigh comhráite stairiúla...",

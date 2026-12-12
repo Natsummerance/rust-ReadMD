@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Shrani kot MD",
   "ai.saveSettings": "Shrani nastavitve povezave",
   "ai.scopeFull": "(Celoten dokument)",
+  "ai.scopeExcerpt": "(Odlomki)",
   "ai.scopeSelection": "(Izbira)",
   "ai.scopeSelectionTitle": "Obdelaj samo trenutno izbrani besedilo v urejevalniku ali bralniku",
   "ai.searchHistory": "Preišči seje...",

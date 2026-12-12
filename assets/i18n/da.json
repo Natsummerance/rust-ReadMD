@@ -913,6 +913,7 @@
   "ai.saveAsMd": "Gem som MD",
   "ai.saveSettings": "Gem forbindelsesindstillinger",
   "ai.scopeFull": "(fuld tekst)",
+  "ai.scopeExcerpt": "(Uddrag)",
   "ai.scopeSelection": "(vælg tekst)",
   "ai.scopeSelectionTitle": "Behandl kun valgt tekst i editoren eller læseren",
   "ai.searchHistory": "Søg i historiske samtaler...",

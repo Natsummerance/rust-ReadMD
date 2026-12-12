@@ -1,6 +1,6 @@
-# ReadMD for VS Code · V0.0.7
+# ReadMD for VS Code · V0.0.8
 
-配套 [ReadMD V0.0.7 桌面版](https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7)，下载 [readmd-vscode-0.0.7.vsix](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix)。桌面、扩展与 MCP 配置包版本一致。
+配套 [ReadMD V0.0.8 桌面版](https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.8)，下载 [readmd-vscode-0.0.8.vsix](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/readmd-vscode-0.0.8.vsix)。桌面、扩展与 MCP 配置包版本一致。
 
 本版提供 OpenAPI 文档审阅更新及默认关闭的行内 AI 补全。文档链接诊断显示在原生“问题”面板，Wiki 双链可以点击打开；工作区搜索可组合短语、`path:`、`title:`、`tag:` 和排除词。诊断按文档版本更新，扫描范围与截断明确提示；文档检查上限 2 MiB。
 
@@ -8,7 +8,7 @@
 
 ## 安装和连接
 
-安装 ReadMD 桌面应用，再用 **Extensions: Install from VSIX…** 安装 `readmd-vscode-0.0.7.vsix`。打开 Markdown，执行 ReadMD 命令即可。
+安装 ReadMD 桌面应用，再用 **Extensions: Install from VSIX…** 安装 `readmd-vscode-0.0.8.vsix`。打开 Markdown，执行 ReadMD 命令即可。
 
 扩展按需启动一个持久的 `readmd --mcp` 子进程，通过标准输入输出通信；没有 HTTP 服务地址设置，不需要打开桌面窗口，也不需要 Python。探测顺序：`readmd.executablePath` → 随 VSIX 附带的内核 → 桌面应用默认安装目录 → PATH。Windows 包括用户的 `Applications/ReadMD`、`LocalAppData/Programs` 和 Program Files。
 
@@ -93,4 +93,4 @@ ReadMD starts a persistent local `readmd --mcp` process on demand. Install the d
 
 Conversion and generated results open as unsaved documents. Repairs and AI replacements use undoable editor transactions and guard against intervening edits. AI workbench requests send the selection or full document when invoked. Inline completion is off by default; enabling it sends bounded text around the cursor while editing trusted local Markdown files. Code execution requires workspace trust and explicit confirmation. Cancellation discards late results but cannot reverse a remote operation already submitted. Local preview CSS is optional; document scripts and remote images stay blocked.
 
-[完整 V0.0.7 发布说明](https://github.com/Natsummerance/rust-ReadMD/blob/V0.0.7/release/release_notes.md) · [桌面使用指南](https://github.com/Natsummerance/rust-ReadMD/blob/V0.0.7/README.md) · [SHA-256 清单](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/SHA256SUMS.txt)
+[完整 V0.0.8 发布说明](https://github.com/Natsummerance/rust-ReadMD/blob/V0.0.8/release/release_notes.md) · [桌面使用指南](https://github.com/Natsummerance/rust-ReadMD/blob/V0.0.8/README.md) · [SHA-256 清单](https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/SHA256SUMS.txt)

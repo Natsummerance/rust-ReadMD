@@ -913,6 +913,7 @@
   "ai.saveAsMd": "حفظ باسم MD",
   "ai.saveSettings": "حفظ إعدادات الاتصال",
   "ai.scopeFull": "(كامل المستند)",
+  "ai.scopeExcerpt": "(مقتطفات)",
   "ai.scopeSelection": "(النص المحدد)",
   "ai.scopeSelectionTitle": "معالجة النص المحدد حاليًا في المحرر أو القارئ فقط",
   "ai.searchHistory": "البحث في سجل المحادثات...",

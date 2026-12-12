@@ -913,6 +913,7 @@
   "ai.saveAsMd": "I-save bilang MD",
   "ai.saveSettings": "I-save ang mga Setting ng Koneksyon",
   "ai.scopeFull": "(Buong Dokumento)",
+  "ai.scopeExcerpt": "(Mga sipi)",
   "ai.scopeSelection": "(Napiling Teksto)",
   "ai.scopeSelectionTitle": "I-proseso lamang ang kasalukuyang napili sa editor o reader",
   "ai.searchHistory": "Maghanap sa kasaysayan ng chat...",
