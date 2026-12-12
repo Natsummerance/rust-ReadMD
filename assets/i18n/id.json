@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Alat seleksi",
+  "reading.translate": "Terjemahkan",
+  "reading.note": "Catat",
+  "reading.ask": "Tanya AI",
+  "reading.thought": "Tulis catatan",
+  "reading.unmapped": "Pilih teks biasa dalam satu paragraf agar catatan berada di tempat yang tepat.",
   "editor.selectChapter": "Pilih bagian",
   "editor.noChapter": "Kursor berada di luar bagian",
   "editor.chapterUp": "Naikkan bagian",

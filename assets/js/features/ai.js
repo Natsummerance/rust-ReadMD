@@ -110,11 +110,15 @@ function renderAiEmptyState() {
   if (!out) return;
   if (state.ai.messages && state.ai.messages.length > 0) return;
   const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const configured = (state.ai.providers || []).some(p => p.has_key || p.key_source || p.credential_id || isLocalAiProvider(p));
-  const starters = AI_STARTERS.map(([id, title, hint, ask, d]) => `
+  const provider = currentAiProvider();
+  const configured = provider && (provider.has_key || provider.key_source || provider.credential_id || isLocalAiProvider(provider));
+  const selection = getAiTargetText().isSelection;
+  const language = i18n.meta[i18n.currentLang]?.native || i18n.currentLang;
+  const selectedLabels = { translate: 'reading.translate', summary: 'ai.action.summary', explain: 'ai.explain', polish: 'ai.polish' };
+  const starters = AI_STARTERS.filter(([id]) => !selection || selectedLabels[id]).map(([id, title, hint, ask, d]) => `
         <button type="button" data-starter="${ask}" data-starter-id="${id}">
           <svg class="ai-starter-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>
-          <strong>${esc(_t(title))}</strong><span>${esc(_t(hint))}</span>
+          <strong>${esc(_t(selection ? selectedLabels[id] : title))}</strong><span>${esc(id === 'translate' ? language : _t(hint))}</span>
         </button>`).join('');
   const connect = configured ? '' : `
       <div class="ai-connect-card">
@@ -122,18 +126,21 @@ function renderAiEmptyState() {
         <button type="button" class="tb-btn accent" data-ai-connect>${esc(_t('ai.connectAction'))}</button>
       </div>`;
   out.innerHTML = `
-    <div class="ai-empty-state">
+    <div class="ai-empty-state" data-scope="${selection ? 'selection' : 'document'}">
       <div class="ai-empty-badge" aria-hidden="true">
         <svg class="ai-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4L12 3z"/><path d="M19 14l.9 2.3L22 17l-2.1.7L19 20l-.9-2.3L16 17l2.1-.7L19 14z"/></svg>
       </div>
-      <div class="ai-empty-title">${esc(_t('ai.emptyTitle'))}</div>
-      <div class="ai-empty-desc">${esc(_t('ai.emptyDesc'))}</div>${connect}
+      <div class="ai-empty-title">${esc(_t(selection ? 'reading.ask' : 'ai.emptyTitle'))}</div>
+      <div class="ai-empty-desc">${esc(_t(selection ? 'ai.scopeSelectionTitle' : 'ai.emptyDesc'))}</div>${connect}
       <div class="ai-starter-grid">${starters}
       </div>
     </div>
   `;
   out.querySelectorAll('[data-starter]').forEach(button => button.addEventListener('click', () => {
-    $('ai-prompt').value = _t(button.dataset.starter);
+    const id = button.dataset.starterId;
+    const ask = id === 'translate' ? _t('reading.translate') + ' → ' + language
+      : selection ? _t(AI_STARTERS.find(item => item[0] === id)[2]) : _t(button.dataset.starter);
+    $('ai-prompt').value = ask;
     $('ai-prompt').dispatchEvent(new Event('input'));
     $('ai-prompt').focus();
     // Connected: one click asks. Not connected: the prompt waits in the composer.
@@ -143,7 +150,10 @@ function renderAiEmptyState() {
   if (connectBtn) connectBtn.addEventListener('click', () => openAiModal('ai-settings-modal', $('ai-settings-open')));
 }
 window.addEventListener('readmd:ai-config-changed', () => renderAiEmptyState());
-window.addEventListener('readmd:language-changed', () => updateAiContextStrip());
+window.addEventListener('readmd:language-changed', () => {
+  updateAiContextStrip();
+  if ($('ai-output')?.querySelector('.ai-empty-state')) renderAiEmptyState();
+});
 window.addEventListener('readmd:document-transaction', remapAiTargets);
 
 function updateAiContextStrip() {
@@ -153,6 +163,15 @@ function updateAiContextStrip() {
   const target = getAiTargetText();
   label.textContent = name ? name + ' · ' + i18n.t(target.isSelection ? 'ai.scopeSelection' : 'ai.scopeFull') : i18n.t('ux.noDocument');
   label.title = typeof state !== 'undefined' ? (state.file || '') : '';
+  const excerpt = $('ai-context-excerpt'), clear = $('ai-context-clear');
+  if (excerpt && clear) {
+    const quote = target.isSelection ? (target.displayText || target.text || '').slice(0, 240).replace(/\s+/g, ' ') : '';
+    excerpt.textContent = excerpt.title = quote;
+    excerpt.hidden = clear.hidden = !target.isSelection;
+    clear.setAttribute('aria-label', clear.title = i18n.t('pm.clear') + ' ' + i18n.t('ai.scopeSelection'));
+    const empty = $('ai-output')?.querySelector('.ai-empty-state');
+    if (empty && empty.dataset.scope !== (target.isSelection ? 'selection' : 'document')) renderAiEmptyState();
+  }
   const reviewEdit = $('ai-review-edit');
   if (reviewEdit) { reviewEdit.hidden = !getActiveTab(); reviewEdit.disabled = Boolean(state.ai.busy); }
   window.ReadMDAiHarness?.render();
@@ -187,8 +206,25 @@ function initAiComposerUx() {
   document.addEventListener('pointerdown', e => {
     if (e.target.closest('#ai-panel, #btn-ai')) captureAiSelection();
   }, true);
+  // Wait for a settled range instead of lexing the document on each
+  // mouse movement. The pointerdown and focus paths still capture immediately.
+  let selectionTimer;
   document.addEventListener('selectionchange', () => {
-    if (captureAiSelection()) updateAiContextStrip();
+    clearTimeout(selectionTimer);
+    if ($('ai-panel').classList.contains('hidden')) return;
+    selectionTimer = setTimeout(() => {
+      if (!$('ai-panel').classList.contains('hidden') && captureAiSelection()) updateAiContextStrip();
+    }, 90);
+  });
+  $('ai-context-clear')?.addEventListener('click', () => {
+    window.getSelection()?.removeAllRanges();
+    const view = window.cmView;
+    if (state.editing && view && !view.state.selection.main.empty) {
+      view.dispatch({ selection: { anchor: view.state.selection.main.head } });
+    }
+    state.ai.capturedTarget = state.ai.conversationTarget = state.ai.targetOverride = null;
+    updateAiContextStrip();
+    input.focus({ preventScroll: true });
   });
   input.addEventListener('focus', () => { captureAiSelection(); updateAiContextStrip(); });
   document.addEventListener('readmd:document-loaded', () => {
@@ -2430,51 +2466,33 @@ async function runAiRequest(action, preparationOwner) {
     $('ai-jump-latest')?.classList.toggle('hidden', follow);
   };
   try {
-    const r = await apiFetch('/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
-      body: JSON.stringify({
-        task_id: taskId, session: saveContext.sessionId || undefined, incognito: isIncognito,
-        provider: activeProvider.id, model: model,
-        credential_id: activeProvider.credential_id || undefined,
-        base_url: baseUrl || undefined, mode: mode, endpoint_mode: endpointMode, headers: requestHeaders, stream: stream,
-        skill_id: skillId,
-        skill_variables: { document: docs, selection: isSelection ? docs : '', request: prompt,
-          language: (window.i18n && (window.i18n.currentLang || window.i18n.locale)) || document.documentElement.lang || 'en',
-          context: '', output_format: 'Markdown' },
-        messages: msgs,
-        temperature: 0.7,
-      }),
+    await window.ReadMDChatStream.request({
+      task_id: taskId, session: saveContext.sessionId || undefined, incognito: isIncognito,
+      provider: activeProvider.id, model: model,
+      credential_id: activeProvider.credential_id || undefined,
+      base_url: baseUrl || undefined, mode: mode, endpoint_mode: endpointMode, headers: requestHeaders, stream: stream,
+      skill_id: skillId,
+      skill_variables: { document: docs, selection: isSelection ? docs : '', request: prompt,
+        language: (window.i18n && (window.i18n.currentLang || window.i18n.locale)) || document.documentElement.lang || 'en',
+        context: '', output_format: 'Markdown' },
+      messages: msgs,
+      temperature: 0.7,
+    }, {
       signal: ctrl.signal,
+      onDelta(delta) {
+        ensureOwner(); state.ai.raw += delta;
+        if (!renderTimer) renderTimer = setTimeout(render, state.ai.raw.length > 150000 ? 500 : 120);
+      },
+      onUsage(usage) {
+        ensureOwner(); state.ai.usage = usage;
+        const s = state.ai.sessUsage;
+        s.prompt_tokens += usage.prompt_tokens || 0;
+        s.completion_tokens += usage.completion_tokens || 0;
+        s.total_tokens += usage.total_tokens || 0;
+        updateAiUsage();
+      },
     });
-    if (!r.ok) {
-      const d = await r.json().catch(() => ({}));
-      throw new Error(d.error || ('HTTP ' + r.status));
-    }
-    const contentType = (r.headers.get('content-type') || '').toLowerCase();
-    ensureOwner();
-    const accountUsage = usage => {
-      ensureOwner(); state.ai.usage = usage;
-      const s = state.ai.sessUsage;
-      s.prompt_tokens += usage.prompt_tokens || 0;
-      s.completion_tokens += usage.completion_tokens || 0;
-      s.total_tokens += usage.total_tokens || 0;
-      updateAiUsage();
-    };
-    if (contentType.includes('application/json')) {
-      const data = await r.json().catch(() => ({}));
-      ensureOwner();
-      if (data.error) throw new Error(data.error);
-      const text = data.text || data.content || (data.choices && data.choices[0] && (data.choices[0].message ? data.choices[0].message.content : data.choices[0].text)) || '';
-      state.ai.raw = text;
-      if (data.usage) accountUsage(data.usage);
-    } else {
-      await window.ReadMDChatStream.consume(r, { taskId, signal: ctrl.signal, onUsage: accountUsage,
-        onDelta: delta => { ensureOwner(); state.ai.raw += delta;
-          if (!renderTimer) renderTimer = setTimeout(render, state.ai.raw.length > 150000 ? 500 : 120);
-        } });
-      if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
-    }
+    if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
     ensureOwner();
     aiBody.innerHTML = renderSafeMarkdown(state.ai.raw);
     renderMath(aiBody);

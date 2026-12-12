@@ -1,4 +1,10 @@
 {
+  "reading.tools": "चयन उपकरणहरू",
+  "reading.translate": "अनुवाद",
+  "reading.note": "टिप्पणी",
+  "reading.ask": "एआईलाई सोध्नुहोस्",
+  "reading.thought": "टिप्पणी लेख्नुहोस्",
+  "reading.unmapped": "ठीक ठाउँमा टिप्पणी राख्न एउटै अनुच्छेदको सादा पाठ छान्नुहोस्।",
   "editor.selectChapter": "खण्ड छान्नुहोस्",
   "editor.noChapter": "कर्सर खण्ड बाहिर छ",
   "editor.chapterUp": "खण्ड माथि सार्नुहोस्",

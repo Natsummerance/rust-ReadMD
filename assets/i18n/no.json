@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Markeringsverktøy",
+  "reading.translate": "Oversett",
+  "reading.note": "Legg til merknad",
+  "reading.ask": "Spør KI",
+  "reading.thought": "Skriv en merknad",
+  "reading.unmapped": "Marker vanlig tekst i ett avsnitt for å plassere merknaden nøyaktig.",
   "editor.selectChapter": "Merk avsnitt",
   "editor.noChapter": "Markøren er utenfor et avsnitt",
   "editor.chapterUp": "Flytt avsnitt opp",

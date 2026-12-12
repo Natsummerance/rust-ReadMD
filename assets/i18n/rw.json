@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Ibikoresho byo guhitamo",
+  "reading.translate": "Hindura ururimi",
+  "reading.note": "Ongeraho icyitonderwa",
+  "reading.ask": "Baza AI",
+  "reading.thought": "Andika icyitonderwa",
+  "reading.unmapped": "Hitamo amagambo asanzwe mu gika kimwe kugira ngo icyitonderwa kijye ahakwiye.",
   "editor.selectChapter": "Hitamo igice",
   "editor.noChapter": "Akarango kari hanze y’igice",
   "editor.chapterUp": "Zamura igice",

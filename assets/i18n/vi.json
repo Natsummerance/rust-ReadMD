@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Công cụ chọn",
+  "reading.translate": "Dịch",
+  "reading.note": "Ghi chú",
+  "reading.ask": "Hỏi AI",
+  "reading.thought": "Viết ghi chú",
+  "reading.unmapped": "Chọn văn bản thuần trong một đoạn để đặt ghi chú đúng vị trí.",
   "editor.selectChapter": "Chọn mục",
   "editor.noChapter": "Con trỏ nằm ngoài mục",
   "editor.chapterUp": "Chuyển mục lên",

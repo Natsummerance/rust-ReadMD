@@ -1,4 +1,10 @@
 {
+  "reading.tools": "เครื่องมือเลือกข้อความ",
+  "reading.translate": "แปล",
+  "reading.note": "ใส่หมายเหตุ",
+  "reading.ask": "ถาม AI",
+  "reading.thought": "เขียนหมายเหตุ",
+  "reading.unmapped": "เลือกข้อความธรรมดาภายในย่อหน้าเดียวเพื่อวางหมายเหตุให้ตรงจุด",
   "editor.selectChapter": "เลือกส่วน",
   "editor.noChapter": "เคอร์เซอร์อยู่นอกส่วน",
   "editor.chapterUp": "ย้ายส่วนขึ้น",

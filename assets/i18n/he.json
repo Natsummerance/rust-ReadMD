@@ -1,4 +1,10 @@
 {
+  "reading.tools": "כלי בחירה",
+  "reading.translate": "תרגום",
+  "reading.note": "הערה",
+  "reading.ask": "שאלו את הבינה המלאכותית",
+  "reading.thought": "כתיבת הערה",
+  "reading.unmapped": "יש לבחור טקסט רגיל בפסקה אחת כדי למקם את ההערה במדויק.",
   "editor.selectChapter": "בחירת פרק",
   "editor.noChapter": "הסמן נמצא מחוץ לפרק",
   "editor.chapterUp": "הזזת הפרק למעלה",

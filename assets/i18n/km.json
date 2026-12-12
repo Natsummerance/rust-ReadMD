@@ -1,4 +1,10 @@
 {
+  "reading.tools": "ឧបករណ៍ជ្រើសរើស",
+  "reading.translate": "បកប្រែ",
+  "reading.note": "កំណត់ចំណាំ",
+  "reading.ask": "សួរ AI",
+  "reading.thought": "សរសេរកំណត់ចំណាំ",
+  "reading.unmapped": "ជ្រើសអត្ថបទធម្មតាក្នុងកថាខណ្ឌតែមួយ ដើម្បីដាក់ចំណាំឱ្យចំទីតាំង។",
   "editor.selectChapter": "ជ្រើសផ្នែក",
   "editor.noChapter": "ទស្សន៍ទ្រនិចនៅក្រៅផ្នែក",
   "editor.chapterUp": "ផ្លាស់ទីផ្នែកឡើង",

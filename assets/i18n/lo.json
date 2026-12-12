@@ -1,4 +1,10 @@
 {
+  "reading.tools": "ເຄື່ອງມືເລືອກ",
+  "reading.translate": "ແປ",
+  "reading.note": "ບັນທຶກ",
+  "reading.ask": "ຖາມ AI",
+  "reading.thought": "ຂຽນບັນທຶກ",
+  "reading.unmapped": "ເລືອກຂໍ້ຄວາມທຳມະດາໃນວັກດຽວເພື່ອໃສ່ບັນທຶກໃຫ້ຖືກຈຸດ.",
   "editor.selectChapter": "ເລືອກພາກ",
   "editor.noChapter": "ຕົວກະພິບຢູ່ນອກພາກ",
   "editor.chapterUp": "ຍ້າຍພາກຂຶ້ນ",

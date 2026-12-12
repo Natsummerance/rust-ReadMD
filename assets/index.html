@@ -19,7 +19,7 @@
 <link rel="stylesheet" href="/assets/css/table-geometry.css?v=0.0.7&amp;rev=4bafe13c5e4b">
 <link rel="stylesheet" href="/assets/css/ink.css?v=0.0.7&amp;rev=52c1fc909fcf">
 <link rel="stylesheet" href="/assets/css/editor.css?v=0.0.7&amp;rev=c3ae7dc90fea">
-<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.7">
+<link rel="stylesheet" href="/assets/css/ai.css?v=0.0.7&amp;rev=37ad376c5e7a">
 <link rel="stylesheet" href="/assets/css/media-transcribe.css?v=0.0.7&amp;rev=243fc19b55e0">
 <link rel="stylesheet" href="/assets/css/panels.css?v=0.0.7&amp;rev=0b242bd9ff27">
 <link rel="stylesheet" href="/assets/css/dialogs.css?v=0.0.7&amp;rev=ea847710f6e4">
@@ -491,7 +491,13 @@
     </div>
 
     <div class="ai-body">
-      <div class="ai-context-strip"><span class="ai-context-dot"></span><span id="ai-context-file"></span><span class="ai-context-hint" data-i18n="ux.contextHint">作为本次对话的上下文</span></div>
+      <div class="ai-context-strip">
+        <span class="ai-context-dot"></span><span id="ai-context-file"></span>
+        <span id="ai-context-excerpt" dir="auto" hidden></span>
+        <button type="button" class="tb-btn icon" id="ai-context-clear" hidden>
+          <svg class="tb-ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
       <div class="ai-output-wrap" aria-label="对话内容" data-i18n-aria="ai.outputAria">
         <div id="ai-output" aria-live="polite"></div>
         <button id="ai-jump-latest" class="tb-btn hidden" data-i18n="ux.latest">↓ 回到最新消息</button>
@@ -721,6 +727,7 @@
             </button>
           </div>
         </div>
+        <label class="ai-sel checkbox-label"><input id="ai-reading-enabled" type="checkbox" checked> <span data-i18n="reading.tools">划词工具</span></label>
         <details class="conn-advanced">
           <summary data-i18n="ai.advanced">高级参数</summary>
           <div class="conn-advanced-grid">
@@ -1775,7 +1782,7 @@
   </div>
 </div>
 
-<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=a3280e5c8c67"></script>
+<script defer src="/assets/readmd.boot.js?v=0.0.7&amp;rev=34df921faf20"></script>
 <script defer src="/assets/js/platform/harmony.js?v=0.0.5"></script>
 </body>
 </html>

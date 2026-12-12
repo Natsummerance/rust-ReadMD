@@ -1,4 +1,10 @@
 {
+  "reading.tools": "划词工具",
+  "reading.translate": "翻译",
+  "reading.note": "批注",
+  "reading.ask": "提问",
+  "reading.thought": "写下想法",
+  "reading.unmapped": "无法定位",
   "editor.selectChapter": "选中本节",
   "editor.noChapter": "光标在节外",
   "editor.chapterUp": "章节上移",

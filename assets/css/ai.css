@@ -1,1 +1,74 @@
 /* ReadMD ai surface — see tokens.css for the design tokens used here. */
+
+/* The selection tools share the reader theme, without changing article flow. */
+::highlight(readmd-reading) { background-color: var(--editor-selection); }
+#rd-selection {
+  position: fixed;
+  z-index: 125;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: min(480px, calc(100vh - 84px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-3);
+  color: var(--fg);
+  font: var(--text-md)/1.55 var(--font-ui);
+  padding: 2px;
+  -webkit-app-region: no-drag;
+}
+#rd-selection.is-open { width: 374px; padding: 4px 12px 8px; }
+#rd-selection[hidden], #rd-selection [hidden] { display: none; }
+#rd-selection :is(button, textarea, select) { box-sizing: border-box; font: inherit; color: inherit; border: 0; background: transparent; margin: 0; }
+#rd-selection button, #rd-selection select { cursor: pointer; border-radius: var(--radius-m); }
+#rd-selection button {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 44px; padding: 0 9px; font-size: var(--text-sm); font-weight: 550;
+}
+#rd-selection svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+#rd-selection :is(button, select):hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+#rd-selection :is(button, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#rd-selection button:disabled { opacity: .45; cursor: default; }
+#rd-selection :is(.rd-select-row, .rd-select-feedback, .rd-select-actions) { display: flex; align-items: center; flex: none; gap: 2px; }
+#rd-selection .rd-select-row:last-child:not(:first-child) { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--border); }
+#rd-selection .rd-select-title { padding-inline-start: 5px; font-size: var(--text-md); font-weight: 600; }
+#rd-selection :is(.rd-select-saveNote, .rd-select-close) { margin-inline-start: auto; }
+#rd-selection :is(.rd-select-translate, .rd-select-connect, .rd-select-language) { color: var(--accent); }
+#rd-selection :is(.rd-select-saveNote, .rd-select-send) { background: var(--accent); color: var(--accent-fg); }
+#rd-selection .rd-select-saveNote { padding-inline: 16px; }
+#rd-selection .rd-select-send { border-radius: 50%; }
+#rd-selection .rd-select-language { font-size: var(--text-sm); min-width: 0; max-width: 54%; min-height: 44px; padding-inline: 5px; }
+#rd-selection .rd-select-quote {
+  flex: none; font-size: var(--text-sm); line-height: 1.5; color: var(--fg2); margin: 4px 4px 9px;
+  padding-inline-start: 10px; border-inline-start: 2px solid var(--accent); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+#rd-selection textarea { resize: none; padding: 10px 6px; flex: 1; min-width: 0; line-height: 1.65; border-radius: var(--radius-s); user-select: text; }
+#rd-selection .rd-select-thought { flex: none; min-height: 96px; }
+#rd-selection .rd-select-history { overflow: auto; overscroll-behavior: contain; min-height: 0; }
+#rd-selection .rd-select-feedback { justify-content: flex-end; }
+#rd-selection .rd-select-status { margin-inline-end: auto; font-size: var(--text-xs); color: var(--fg2); padding: 6px; }
+#rd-selection .rd-select-feedback:not(:has(.rd-select-status:not(:empty))), #rd-selection .rd-select-status:empty { display: none; }
+#rd-selection .rd-select-answer, #rd-selection .rd-select-prompt { padding: 4px 6px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#rd-selection .rd-select-prompt { margin: 6px 4px; background: var(--bg3); border-radius: var(--radius-s); padding: 6px 10px; }
+#rd-selection .rd-select-actions { justify-content: flex-end; color: var(--fg2); }
+#rd-selection .rd-select-actions svg { width: 16px; height: 16px; }
+.rd-fnref[data-note-label^="rdn-"] a { background: var(--accent-soft); color: var(--accent); padding: 0 .3em; border-radius: 4px; }
+@media print { #rd-selection { display: none; } }
+
+/* The assistant shows the actual scope before the next turn. */
+#ai-panel .ai-context-strip { min-height: 44px; padding-block: 0; }
+#ai-context-file { max-width: 100%; }
+#ai-panel .ai-context-strip:has(#ai-context-excerpt:not([hidden])) #ai-context-file { max-width: 43%; }
+#ai-context-excerpt { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--fg); }
+#ai-context-clear { flex: none; width: 44px; height: 44px; margin-inline-end: -10px; }
+#ai-context-clear[hidden] { display: none; }
+#ai-output .ai-empty-state[data-scope="selection"] .ai-empty-badge { display: none; }
+#ai-output .ai-empty-state[data-scope="selection"] .ai-starter-grid { grid-template-columns: 1fr; gap: 4px; }
+#ai-output .ai-empty-state[data-scope="selection"] [data-starter] { flex-direction: row; align-items: center; gap: 10px; min-height: 46px; padding: 8px 12px; border-color: transparent; }
+#ai-output .ai-empty-state[data-scope="selection"] [data-starter] strong { flex: none; }
+#ai-output .ai-empty-state[data-scope="selection"] [data-starter] span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#rd-selection :is(.rd-select-confirm, .rd-select-remove:hover) { color: var(--danger); }

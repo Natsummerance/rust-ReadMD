@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Toqqaanermut sakkut",
+  "reading.translate": "Nutseruk",
+  "reading.note": "Oqaaseqaat",
+  "reading.ask": "AI aperiuk",
+  "reading.thought": "Oqaaseqaammik allagit",
+  "reading.unmapped": "Oqaaseqaat eqqortumik inissinniarlugu immikkoortumi ataatsimi allatat nalinginnaasut toqqakkit.",
   "editor.selectChapter": "Immikkoortoq toqqaruk",
   "editor.noChapter": "Tikkuut immikkoortup avataaniippoq",
   "editor.chapterUp": "Kapitali qummut nuuguk",

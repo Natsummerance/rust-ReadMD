@@ -827,9 +827,15 @@ async function saveEdit(options = {}) {
 
 async function saveEditOnce(options = {}) {
   const tab = getActiveTab();
-  const reviewSession = window.ReadMDReview ? await ReadMDReview.prepareSave(tab) : null;
+  const reader = options.reader;
+  const matches = () => getActiveTab() === tab && (reader
+    ? !state.editing && tab === reader.tab && tab.path === reader.path && tab.revision === reader.revision &&
+      tab.content === reader.content && tab.reviewSession?.generation === reader.generation
+    : state.editing);
+  if (!matches()) return false;
+  const reviewSession = window.ReadMDReview ? await ReadMDReview.prepareSave(tab, reader?.content) : null;
   if (reviewSession === false) return false;
-  if (getActiveTab() !== tab || !state.editing) { window.ReadMDReview?.finishSave(tab); return false; }
+  if (!matches() || (reader && !reviewSession)) { window.ReadMDReview?.finishSave(tab); return false; }
   const snapshot = documentSaveSnapshot();
   snapshot.review_session = reviewSession; snapshot.reviewPrepared = true;
   if (!snapshot.path) {

@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Għodod tal-għażla",
+  "reading.translate": "Ittraduċi",
+  "reading.note": "Żid nota",
+  "reading.ask": "Staqsi lill-AI",
+  "reading.thought": "Ikteb nota",
+  "reading.unmapped": "Agħżel test sempliċi f’paragrafu wieħed biex tqiegħed in-nota fil-post it-tajjeb.",
   "editor.selectChapter": "Agħżel it-taqsima",
   "editor.noChapter": "Il-kerser jinsab barra minn taqsima",
   "editor.chapterUp": "Mexxi t-taqsima 'l fuq",

@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Kijelölési eszközök",
+  "reading.translate": "Fordítás",
+  "reading.note": "Jegyzet",
+  "reading.ask": "Kérdés az MI-hez",
+  "reading.thought": "Jegyzet írása",
+  "reading.unmapped": "A pontos elhelyezéshez jelöljön ki egyszerű szöveget egyetlen bekezdésen belül.",
   "editor.selectChapter": "Szakasz kijelölése",
   "editor.noChapter": "A kurzor szakaszon kívül van",
   "editor.chapterUp": "Szakasz feljebb",

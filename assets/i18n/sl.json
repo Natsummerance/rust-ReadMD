@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Orodja za izbor",
+  "reading.translate": "Prevedi",
+  "reading.note": "Dodaj opombo",
+  "reading.ask": "Vprašaj UI",
+  "reading.thought": "Napiši opombo",
+  "reading.unmapped": "Za natančno umestitev opombe izberite navadno besedilo v enem odstavku.",
   "editor.selectChapter": "Izberi razdelek",
   "editor.noChapter": "Kazalka je zunaj razdelka",
   "editor.chapterUp": "Premakni razdelek navzgor",

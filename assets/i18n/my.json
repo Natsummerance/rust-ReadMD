@@ -1,4 +1,10 @@
 {
+  "reading.tools": "ရွေးချယ်မှု ကိရိယာများ",
+  "reading.translate": "ဘာသာပြန်",
+  "reading.note": "မှတ်ချက်",
+  "reading.ask": "AI ကို မေးရန်",
+  "reading.thought": "မှတ်ချက်ရေးပါ",
+  "reading.unmapped": "မှတ်ချက်ကို နေရာမှန်တွင် ထည့်ရန် စာပိုဒ်တစ်ပိုဒ်ထဲမှ ရိုးရိုးစာသားကို ရွေးပါ။",
   "editor.selectChapter": "အပိုင်းကို ရွေးရန်",
   "editor.noChapter": "ကာဆာသည် အပိုင်းအပြင်ဘက်တွင် ရှိနေသည်",
   "editor.chapterUp": "အပိုင်းကို အပေါ်ရွှေ့ရန်",

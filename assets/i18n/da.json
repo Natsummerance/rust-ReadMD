@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Markeringsværktøjer",
+  "reading.translate": "Oversæt",
+  "reading.note": "Tilføj note",
+  "reading.ask": "Spørg AI",
+  "reading.thought": "Skriv en note",
+  "reading.unmapped": "Markér almindelig tekst i ét afsnit for at placere noten præcist.",
   "editor.selectChapter": "Markér afsnit",
   "editor.noChapter": "Markøren er uden for et afsnit",
   "editor.chapterUp": "Flyt afsnit op",

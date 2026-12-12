@@ -1,4 +1,10 @@
 {
+  "reading.tools": "أدوات التحديد",
+  "reading.translate": "ترجمة",
+  "reading.note": "تعليق",
+  "reading.ask": "اسأل الذكاء الاصطناعي",
+  "reading.thought": "اكتب ملاحظة",
+  "reading.unmapped": "حدّد نصًا عاديًا في فقرة واحدة لتثبيت الملاحظة بدقة.",
   "editor.selectChapter": "تحديد القسم",
   "editor.noChapter": "المؤشر خارج الأقسام",
   "editor.chapterUp": "نقل القسم لأعلى",

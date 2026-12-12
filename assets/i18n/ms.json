@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Alat pilihan",
+  "reading.translate": "Terjemah",
+  "reading.note": "Catat",
+  "reading.ask": "Tanya AI",
+  "reading.thought": "Tulis nota",
+  "reading.unmapped": "Pilih teks biasa dalam satu perenggan untuk meletakkan nota dengan tepat.",
   "editor.selectChapter": "Pilih bahagian",
   "editor.noChapter": "Kursor berada di luar bahagian",
   "editor.chapterUp": "Alih bahagian ke atas",

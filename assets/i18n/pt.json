@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Ferramentas de seleção",
+  "reading.translate": "Traduzir",
+  "reading.note": "Anotar",
+  "reading.ask": "Perguntar à IA",
+  "reading.thought": "Escreva uma nota",
+  "reading.unmapped": "Selecione texto simples de um único parágrafo para posicionar a nota com precisão.",
   "editor.selectChapter": "Selecionar seção",
   "editor.noChapter": "O cursor está fora de uma seção",
   "editor.chapterUp": "Mover seção para cima",

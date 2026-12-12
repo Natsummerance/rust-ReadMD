@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Selection tools",
+  "reading.translate": "Translate",
+  "reading.note": "Annotate",
+  "reading.ask": "Ask AI",
+  "reading.thought": "Write a note",
+  "reading.unmapped": "Select plain text within one paragraph to anchor a note precisely.",
   "editor.selectChapter": "Select section",
   "editor.noChapter": "The cursor is outside a section",
   "editor.chapterUp": "Move section up",

@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Elektaj iloj",
+  "reading.translate": "Traduki",
+  "reading.note": "Aldoni noton",
+  "reading.ask": "Demandi AI",
+  "reading.thought": "Skribu noton",
+  "reading.unmapped": "Elektu simplan tekston en unu alineo por precize loki la noton.",
   "editor.selectChapter": "Elekti sekcion",
   "editor.noChapter": "La kursoro estas ekster sekcio",
   "editor.chapterUp": "Movi sekcion supren",

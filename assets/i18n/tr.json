@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Seçim araçları",
+  "reading.translate": "Çevir",
+  "reading.note": "Not ekle",
+  "reading.ask": "Yapay zekâya sor",
+  "reading.thought": "Not yaz",
+  "reading.unmapped": "Notu doğru yere eklemek için tek bir paragraftan düz metin seçin.",
   "editor.selectChapter": "Bölümü seç",
   "editor.noChapter": "İmleç bölümün dışında",
   "editor.chapterUp": "Bölümü yukarı taşı",

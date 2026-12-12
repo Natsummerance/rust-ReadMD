@@ -1,4 +1,10 @@
 {
+  "reading.tools": "འདེམས་བྱེད།",
+  "reading.translate": "སྒྱུར་བ།",
+  "reading.note": "མཆན།",
+  "reading.ask": "AI ལ་དྲིས།",
+  "reading.thought": "མཆན་འབྲི།",
+  "reading.unmapped": "མཆན་གྱི་གནས་ཏག་ཏག་འདེམས་པར་དོན་ཚན་གཅིག་གི་ཡི་གེ་དཀྱུས་མ་འདེམས་རོགས།",
   "editor.selectChapter": "ས་བཅད་འདེམས།",
   "editor.noChapter": "ས་བཅད་ཀྱི་ཕྱི་རུ་ཡོད།",
   "editor.chapterUp": "ལེའུ་གོང་སྤོ།",

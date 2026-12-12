@@ -1,4 +1,10 @@
 {
+  "reading.tools": "選択ツール",
+  "reading.translate": "翻訳",
+  "reading.note": "注釈",
+  "reading.ask": "AI に質問",
+  "reading.thought": "メモを書く",
+  "reading.unmapped": "注釈を正確に付けるには、同じ段落内の通常の本文を選択してください。",
   "editor.selectChapter": "節を選択",
   "editor.noChapter": "節の範囲外です",
   "editor.chapterUp": "節を上に移動",

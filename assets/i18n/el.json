@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Εργαλεία επιλογής",
+  "reading.translate": "Μετάφραση",
+  "reading.note": "Σημείωση",
+  "reading.ask": "Ρώτησε την ΤΝ",
+  "reading.thought": "Γράψε σημείωση",
+  "reading.unmapped": "Επίλεξε απλό κείμενο σε μία παράγραφο για ακριβή τοποθέτηση της σημείωσης.",
   "editor.selectChapter": "Επιλογή ενότητας",
   "editor.noChapter": "Ο δρομέας βρίσκεται εκτός ενότητας",
   "editor.chapterUp": "Μετακίνηση ενότητας πάνω",

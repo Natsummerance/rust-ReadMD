@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Bisadilu ya kusola",
+  "reading.translate": "Balula",
+  "reading.note": "Yika ntendula",
+  "reading.ask": "Yula AI",
+  "reading.thought": "Sonika ntendula",
+  "reading.unmapped": "Sola masonama ya mpamba na kati ya kitini mosi sambu na kutula ntendula na kisika ya mbote.",
   "editor.selectChapter": "Sola kitini",
   "editor.noChapter": "Kisongi kele na nganda ya kitini",
   "editor.chapterUp": "Matisa kapu",

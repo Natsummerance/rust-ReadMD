@@ -81,5 +81,34 @@ window.ReadMDChatStream = (() => {
       reader.releaseLock();
     }
   }
-  return Object.freeze({ consume });
+  // Only the chat wire fields leave the view. Selection anchors, review
+  // snapshots, file paths and undo state belong to the local conversation.
+  async function request(body, { signal, onDelta, onUsage } = {}) {
+    const taskId = body.task_id;
+    const response = await apiFetch('/api/ai/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ ...body, messages: body.messages.map(({ role, content }) => ({ role, content })) }),
+      signal,
+    });
+    if (signal?.aborted) throw failure('cancelled');
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      const error = failure(/^[a-z][a-z0-9_]{0,95}$/.test(data?.error_code || '') ? data.error_code : 'ai_request_failed');
+      error.status = response.status;
+      throw error;
+    }
+    if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
+      return consume(response, { taskId, signal, onDelta, onUsage });
+    }
+    const data = await response.json().catch(() => null);
+    if (signal?.aborted) throw failure('cancelled');
+    const text = data?.text ?? data?.content ?? data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text;
+    if (data?.ok === false || data?.error || (data?.task_id !== undefined && data.task_id !== taskId)
+        || typeof text !== 'string' || !text.trim() || text.length > 1000000) throw failure();
+    onDelta?.(text);
+    if (signal?.aborted) throw failure('cancelled');
+    if (data.usage) onUsage?.(data.usage);
+    return { done: true, usage: data.usage, utf16Units: text.length };
+  }
+  return Object.freeze({ consume, request });
 })();

@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Valintatyökalut",
+  "reading.translate": "Käännä",
+  "reading.note": "Lisää huomautus",
+  "reading.ask": "Kysy tekoälyltä",
+  "reading.thought": "Kirjoita huomautus",
+  "reading.unmapped": "Valitse tavallista tekstiä yhdestä kappaleesta, jotta huomautus osuu oikeaan kohtaan.",
   "editor.selectChapter": "Valitse luku",
   "editor.noChapter": "Kohdistin on luvun ulkopuolella",
   "editor.chapterUp": "Siirrä osio ylemmäs",

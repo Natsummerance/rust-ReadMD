@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Действия с выделением",
+  "reading.translate": "Перевести",
+  "reading.note": "Заметка",
+  "reading.ask": "Спросить ИИ",
+  "reading.thought": "Введите заметку",
+  "reading.unmapped": "Выделите обычный текст в одном абзаце, чтобы точно привязать заметку.",
   "editor.selectChapter": "Выделить раздел",
   "editor.noChapter": "Курсор вне раздела",
   "editor.chapterUp": "Переместить раздел вверх",

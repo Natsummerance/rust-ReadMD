@@ -196,6 +196,7 @@
         refCount.set(key, k);
         if (m.index > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, m.index)));
         const sup = make('sup', 'rd-fnref');
+        sup.dataset.noteLabel = key;
         const a = make('a', null, String(n));
         a.href = '#'+prefix+'fn-' + slugKey(key);
         a.id = prefix+'fnref-' + slugKey(key) + (k > 1 ? '-' + k : '');

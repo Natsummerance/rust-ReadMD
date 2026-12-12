@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Auswahlwerkzeuge",
+  "reading.translate": "Übersetzen",
+  "reading.note": "Notiz",
+  "reading.ask": "KI fragen",
+  "reading.thought": "Notiz schreiben",
+  "reading.unmapped": "Markiere einfachen Text in einem Absatz, damit die Notiz richtig zugeordnet wird.",
   "editor.selectChapter": "Abschnitt auswählen",
   "editor.noChapter": "Cursor außerhalb eines Abschnitts",
   "editor.chapterUp": "Abschnitt nach oben",

@@ -1,4 +1,10 @@
 {
+  "reading.tools": "تاللاش قوراللىرى",
+  "reading.translate": "تەرجىمە",
+  "reading.note": "ئىزاھات",
+  "reading.ask": "AI دىن سوراڭ",
+  "reading.thought": "ئىزاھات يېزىڭ",
+  "reading.unmapped": "ئىزاھاتنى توغرا ئورۇنغا قويۇش ئۈچۈن بىر ئابزاستىكى ئاددىي تېكىستنى تاللاڭ.",
   "editor.selectChapter": "بۆلەكنى تاللاڭ",
   "editor.noChapter": "نۇربەلگە بۆلەكنىڭ سىرتىدا",
   "editor.chapterUp": "بۆلەكنى ئۈستىگە يۆتكەش",

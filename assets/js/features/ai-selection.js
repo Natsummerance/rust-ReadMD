@@ -66,7 +66,7 @@
           if (!Number.isInteger(from) || !Number.isInteger(to) || to < from || raw.slice(from, to) !== token.text) return false;
           const outFrom = result.text.length;
           if (!walk(sub(part, from, to), token.tokens)) return false;
-          result.containers.push({ ...span(part, 0, raw.length), outFrom, outTo: result.text.length });
+          result.containers.push({ ...span(part, 0, raw.length), outFrom, outTo: result.text.length, link: token.type === 'link' });
         } else return false; // Code, images, HTML and extensions are read-only.
       }
       return cursor === mapped.text.length;
@@ -196,12 +196,16 @@
     if (index < 0 || children.length !== node.children.length || children.some((child, i) => child.tagName !== node.children[i]?.tag)) return null;
     return leafProjection(node.children[index], children[index], target);
   }
-  function domText(root) {
+  function domText(root, forNote) {
     let text = ''; const positions = new WeakMap();
     function visit(node) {
       const start = text.length;
       if (node.nodeType === 3) { text += node.nodeValue || ''; positions.set(node, { start, end: text.length }); return; }
       if (node.nodeType !== 1 || node.matches(CHROME)) return;
+      if (forNote && node.matches('.rd-fnref') && node.dataset.noteLabel) {
+        text += '[^' + node.dataset.noteLabel + ']';
+        return;
+      }
       if (node.tagName === 'BR') { text += '\n'; positions.set(node, { start, end: text.length, boundaries: [start] }); return; }
       const boundaries = [start]; for (const child of node.childNodes || []) { visit(child); boundaries.push(text.length); }
       positions.set(node, { start, end: text.length, boundaries });
@@ -217,16 +221,27 @@
       const container = leaf.closest('.markdown-body') || root; if (!root.contains(container)) return null;
       let top = leaf; while (top.parentElement && top.parentElement !== container) top = top.parentElement;
       if (top.parentElement !== container) return null;
-      const indexed = blocks(source, options), node = topNode(indexed, container, top, Boolean(options.partial));
+      // Mask definitions as in the reader pre-pass so the lexer will not
+      // interpret existing footnotes as reference links. Keep offsets intact.
+      const input = options.forNote ? source.replace(/^ {0,3}\[\^[^\]\s]+\]:[^\n]*/gm, line => ' '.repeat(line.length)) : source;
+      const indexed = blocks(input, options), node = topNode(indexed, container, top, Boolean(options.partial));
       let projection = leafProjection(node, top, leaf); if (!projection) return null;
-      const dom = domText(leaf);
+      const dom = domText(leaf, options.forNote);
       // Marked inserts one display space after a task checkbox. It has no
       // editable source counterpart, while the task's actual text still maps.
       if (leaf.querySelector('input[type="checkbox"]') && dom.text === ' ' + projection.text) projection = {
         text: ' ' + projection.text, spans: [null, ...projection.spans], containers: projection.containers.map(item => ({ ...item, outFrom: item.outFrom + 1, outTo: item.outTo + 1 })) };
       if (dom.text !== projection.text) return null;
       const from = dom.at(range.startContainer, range.startOffset), to = dom.at(range.endContainer, range.endOffset);
-      return mapInline(indexed.source, projection, from, to);
+      const target = mapInline(indexed.source, projection, from, to);
+      if (!options.forNote || !target) return target;
+      if (target.text !== source.slice(target.from, target.to) || /\[\^[^\]]+\]/.test(target.text)) return null;
+      let at = target.to;
+      for (const wrapper of projection.containers) {
+        if (wrapper.outTo === to) at = Math.max(at, wrapper.to);
+        if (wrapper.link && wrapper.outFrom < to && to < wrapper.outTo) return null;
+      }
+      return { ...target, at };
     } catch (_) { return null; }
   }
   function readonlyTarget(target, source) {

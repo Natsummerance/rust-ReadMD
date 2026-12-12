@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Markeringsverktyg",
+  "reading.translate": "Översätt",
+  "reading.note": "Anteckna",
+  "reading.ask": "Fråga AI",
+  "reading.thought": "Skriv en anteckning",
+  "reading.unmapped": "Markera vanlig text i ett stycke för att placera anteckningen rätt.",
   "editor.selectChapter": "Markera avsnitt",
   "editor.noChapter": "Markören är utanför ett avsnitt",
   "editor.chapterUp": "Flytta avsnitt uppåt",

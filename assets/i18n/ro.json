@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Instrumente de selecție",
+  "reading.translate": "Tradu",
+  "reading.note": "Adaugă o notă",
+  "reading.ask": "Întreabă AI",
+  "reading.thought": "Scrie o notă",
+  "reading.unmapped": "Selectează text simplu dintr-un singur paragraf pentru a plasa nota precis.",
   "editor.selectChapter": "Selectează secțiunea",
   "editor.noChapter": "Cursorul este în afara unei secțiuni",
   "editor.chapterUp": "Mută secțiunea în sus",

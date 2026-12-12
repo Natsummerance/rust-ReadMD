@@ -307,6 +307,9 @@ window.ReadMDReview = (() => {
           op.previous = rec.snapshot;
           if (!op.payload) {
             op.payload = { ...cas(rec, op.call_id), ...(op.body || {}), ...(op.kind === 'ai' ? {} : { action: op.kind }) };
+            // A reading note uses the same Rust edit transaction. Unlike a
+            // keystroke it becomes visible only after acknowledgement.
+            if (op.kind === 'reader-edit') op.payload.action = 'edit';
             if (op.edits) Object.assign(op.payload, { edits: op.edits, origin: op.origin || 'editor' });
             if (op.kind === 'resolve') {
               Object.assign(op.payload, { ids: op.ids, decision: op.decision });
@@ -480,17 +483,35 @@ window.ReadMDReview = (() => {
       rec.snapshot?.revision === stamp.revision && rec.snapshot?.disk_revision === stamp.disk_revision &&
       stamp.view.state.doc.toString() === stamp.content && isCurrent(rec, stamp));
   }
-  async function freshManualHead(rec, stamp) {
+  async function freshManualHead(rec, stamp, current = () => manualCurrent(rec, stamp)) {
     // resume is the existing authorized physical-open path: it checks the
     // disk fingerprint and reports recovery instead of silently rebasing.
     const latest = await request('/api/review', { action: 'resume', path: stamp.path || rec.snapshot.path });
-    if (!manualCurrent(rec, stamp) || latest.recovery || latest.status === 'needs_recovery' ||
+    if (!current() || latest.recovery || latest.status === 'needs_recovery' ||
         ['document_id', 'generation', 'review_revision', 'revision', 'disk_revision', 'content'].some(key => latest[key] !== stamp[key]) ||
         latest.path !== rec.snapshot.path) throw failure('review_stale_generation');
   }
   const splitsSurrogate = (text, at) => at > 0 && at < text.length &&
     /[\uD800-\uDBFF]/.test(text[at - 1]) && /[\uDC00-\uDFFF]/.test(text[at]);
 
+  async function applyReaderEdits(tab, expected, edits, owned) {
+    const base = await capture(tab), rec = records.get(tab);
+    const current = () => Boolean(base && owned() && activeTab() === tab && !state.editing &&
+      !rec.view && !rec.adopting && !rec.error && !rec.processing && !rec.saving &&
+      !renameReserved(rec) && !tab._renameInFlight && !tab._restoreUnavailable &&
+      !window.ReadMDLifecycle?.busy?.() && !window.ReadMDSession?.restoring?.() &&
+      !window.ReadMDCollaborationShare?.bound?.(tab) && isCurrent(rec, base) && source(tab) === expected);
+    if (!current() || base.content !== expected) throw failure('review_stale_generation');
+    const after = apply(expected, edits);
+    if (after === expected || edits.some(e => splitsSurrogate(expected, e.from) || splitsSurrogate(expected, e.to))) throw failure('review_conflict');
+    const { path, revision, disk_revision } = rec.snapshot;
+    await freshManualHead(rec, { ...base, path, revision, disk_revision }, current);
+    if (!current()) throw failure('review_stale_generation');
+    return new Promise((resolve, reject) => {
+      rec.queue.push({ kind: 'reader-edit', edits, origin: 'editor', call_id: callId(), resolve, reject });
+      pump(rec);
+    });
+  }
   async function captureManualRange(from, to, tab = activeTab(), { allowDraft = false } = {}) {
     const view = activeView(), editorDoc = view?.state.doc;
     if (!tab || !view || activeTab() !== tab || !state.editing) throw failure('review_stale_generation');
@@ -999,7 +1020,7 @@ window.ReadMDReview = (() => {
   }
   document.addEventListener?.('readmd:document-loaded', () => statusContext(records.get(activeTab())));
   window.addEventListener?.('readmd:language-changed', () => statusContext(records.get(activeTab())));
-  return { lf, documentEdits, ensure, restore, mount, detach, extension, onEditorUpdate, flush, flushAll, capture, captureManualRange, applyManualRange, propose, codeTarget, codeOutput, codeBatchTarget, codeBatchRun, codeBatchOutput, resolve, discard, history, runAi, cancelAi,
+  return { lf, documentEdits, ensure, restore, mount, detach, extension, onEditorUpdate, flush, flushAll, capture, captureManualRange, applyManualRange, applyReaderEdits, propose, codeTarget, codeOutput, codeBatchTarget, codeBatchRun, codeBatchOutput, resolve, discard, history, runAi, cancelAi,
     prepareSave, saved, finishSave, beginRename, renamed, refactorState, validateRefactorGroup, applyRefactorGroup, endRename, retry, navigate, adopt, snapshot: tab => records.get(tab || activeTab())?.snapshot || null,
     busy: tab => { const rec = records.get(tab || activeTab()); return Boolean(rec && (rec.processing || rec.saving || rec.queue.length)); } };
 })();

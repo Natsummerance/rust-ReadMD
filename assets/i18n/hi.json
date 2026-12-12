@@ -1,4 +1,10 @@
 {
+  "reading.tools": "चयन उपकरण",
+  "reading.translate": "अनुवाद",
+  "reading.note": "टिप्पणी",
+  "reading.ask": "एआई से पूछें",
+  "reading.thought": "टिप्पणी लिखें",
+  "reading.unmapped": "सही जगह टिप्पणी जोड़ने के लिए एक ही अनुच्छेद का सादा पाठ चुनें।",
   "editor.selectChapter": "अनुभाग चुनें",
   "editor.noChapter": "कर्सर किसी अनुभाग में नहीं है",
   "editor.chapterUp": "अनुभाग ऊपर ले जाएँ",

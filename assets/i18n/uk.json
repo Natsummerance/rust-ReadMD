@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Інструменти виділення",
+  "reading.translate": "Перекласти",
+  "reading.note": "Нотатка",
+  "reading.ask": "Запитати ШІ",
+  "reading.thought": "Напишіть нотатку",
+  "reading.unmapped": "Виділіть звичайний текст в одному абзаці, щоб точно розмістити нотатку.",
   "editor.selectChapter": "Виділити розділ",
   "editor.noChapter": "Курсор поза розділом",
   "editor.chapterUp": "Перемістити розділ угору",

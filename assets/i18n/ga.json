@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Uirlisí roghnúcháin",
+  "reading.translate": "Aistrigh",
+  "reading.note": "Cuir nóta leis",
+  "reading.ask": "Fiafraigh den IS",
+  "reading.thought": "Scríobh nóta",
+  "reading.unmapped": "Roghnaigh gnáth-théacs in alt amháin chun an nóta a chur san áit cheart.",
   "editor.selectChapter": "Roghnaigh rannán",
   "editor.noChapter": "Tá an cúrsóir lasmuigh de rannán",
   "editor.chapterUp": "Bog an rannán suas",

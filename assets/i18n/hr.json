@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Alati za odabir",
+  "reading.translate": "Prevedi",
+  "reading.note": "Dodaj bilješku",
+  "reading.ask": "Pitaj AI",
+  "reading.thought": "Napišite bilješku",
+  "reading.unmapped": "Odaberite običan tekst u jednom odlomku za precizno postavljanje bilješke.",
   "editor.selectChapter": "Odaberi odjeljak",
   "editor.noChapter": "Pokazivač je izvan odjeljka",
   "editor.chapterUp": "Pomakni odjeljak gore",

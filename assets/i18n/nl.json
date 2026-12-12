@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Selectiegereedschap",
+  "reading.translate": "Vertalen",
+  "reading.note": "Notitie",
+  "reading.ask": "Vraag AI",
+  "reading.thought": "Schrijf een notitie",
+  "reading.unmapped": "Selecteer gewone tekst in één alinea om de notitie nauwkeurig te plaatsen.",
   "editor.selectChapter": "Sectie selecteren",
   "editor.noChapter": "De cursor staat buiten een sectie",
   "editor.chapterUp": "Sectie omhoog",

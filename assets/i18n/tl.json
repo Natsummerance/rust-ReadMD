@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Mga gamit sa pagpili",
+  "reading.translate": "Isalin",
+  "reading.note": "Lagyan ng tala",
+  "reading.ask": "Magtanong sa AI",
+  "reading.thought": "Sumulat ng tala",
+  "reading.unmapped": "Pumili ng simpleng teksto sa isang talata para mailagay ang tala sa tamang lugar.",
   "editor.selectChapter": "Piliin ang seksiyon",
   "editor.noChapter": "Nasa labas ng seksiyon ang cursor",
   "editor.chapterUp": "Itaas ang seksiyon",

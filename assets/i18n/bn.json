@@ -1,4 +1,10 @@
 {
+  "reading.tools": "নির্বাচন সরঞ্জাম",
+  "reading.translate": "অনুবাদ",
+  "reading.note": "টীকা",
+  "reading.ask": "এআইকে জিজ্ঞাসা করুন",
+  "reading.thought": "টীকা লিখুন",
+  "reading.unmapped": "টীকা নির্দিষ্ট স্থানে রাখতে একটি অনুচ্ছেদের সাধারণ লেখা বাছুন।",
   "editor.selectChapter": "পরিচ্ছেদ নির্বাচন",
   "editor.noChapter": "কার্সর কোনো পরিচ্ছেদে নেই",
   "editor.chapterUp": "অধ্যায় উপরে সরান",

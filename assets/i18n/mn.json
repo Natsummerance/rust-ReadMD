@@ -1,4 +1,10 @@
 {
+  "reading.tools": "Сонголтын хэрэгсэл",
+  "reading.translate": "Орчуулах",
+  "reading.note": "Тэмдэглэл",
+  "reading.ask": "AI-аас асуух",
+  "reading.thought": "Тэмдэглэл бичих",
+  "reading.unmapped": "Тэмдэглэлийг зөв байрлуулахын тулд нэг догол мөрнөөс энгийн бичвэр сонгоно уу.",
   "editor.selectChapter": "Хэсгийг сонгох",
   "editor.noChapter": "Курсор хэсгийн гадна байна",
   "editor.chapterUp": "Хэсгийг дээш зөөх",
