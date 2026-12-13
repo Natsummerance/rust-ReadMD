@@ -6,6 +6,14 @@
   for (const control of document.querySelectorAll('button.command-icon[data-ui-icon]')) {
     control.innerHTML = window.ReadMDIcon(control.dataset.uiIcon);
   }
+  for (const input of document.querySelectorAll('.tool-search')) {
+    input.insertAdjacentHTML('afterbegin', window.ReadMDIcon('search'));
+  }
+  const categoryIcons = {all:'puzzle',ocr:'scan',document:'paper',audio:'audio',web:'globe',tools:'wrench'};
+  for (const tab of document.querySelectorAll('#plugin-category-tabs [data-category]')) {
+    tab.insertAdjacentHTML('afterbegin',window.ReadMDIcon(categoryIcons[tab.dataset.category]));
+  }
+  document.getElementById('ai-tpl-btn')?.insertAdjacentHTML('afterbegin',window.ReadMDIcon('book'));
   const symbols = new Map(Object.entries({
     'ai-settings': 'gear', 'ai-history': 'clock', 'pet-settings': 'paw', history: 'clock',
     'document-history': 'history', img: 'image', formula: 'sigma', tpl: 'book',

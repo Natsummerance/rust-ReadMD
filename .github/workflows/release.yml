@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      refresh_v008:
+        description: Replace V0.0.8 downloads from a verified main descendant (also requires publish_release)
+        required: false
+        default: false
+        type: boolean
       macos_signing:
         description: macOS signature (ad-hoc is free; Developer ID requires configured credentials)
         required: false
@@ -370,5 +375,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           EXPECTED_COMMIT: ${{ github.sha }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          CREATE_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true }}
+          CREATE_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.refresh_v008 != true }}
+          REFRESH_V008: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_v008 == true }}
         run: node tools/publish-release.mjs --assets-dir release-assets

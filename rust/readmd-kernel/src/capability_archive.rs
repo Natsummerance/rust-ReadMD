@@ -122,11 +122,17 @@ fn manifest(expected: &Value) -> Result<(Manifest, u64)> {
     let mut expanded = 0u64;
     let mut compressed = (MAX_MANIFEST + MAGIC.len() + 4) as u64;
     for file in &manifest.files {
+        // Other packs and other files keep the original 256 MiB ceiling.
+        let file_limit = match (manifest.id.as_str(), file.path.as_str(), file.sha256.as_str()) {
+            ("paddleocr", "models/ocr.gguf", "01583c92c074f87c87b6b79f40097848fdc79c752eb312dd77dfed4af61414ac")
+            | ("paddleocr", "models/vision.gguf", "7562bdda11508e21e988791409a01b2e65a7e7dd97d8ecd5baec475ec76ab567") => 1024 * 1024 * 1024,
+            _ => MAX_FILE,
+        };
         if !safe_name(&file.path)
             || !names.insert(file.path.to_ascii_lowercase())
-            || file.size > MAX_FILE
+            || file.size > file_limit
             || file.compressed_size < 20
-            || file.compressed_size > MAX_FILE + 1024 * 1024
+            || file.compressed_size > file_limit + 1024 * 1024
             || file.sha256.len() != 64
             || !file
                 .sha256

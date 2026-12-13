@@ -48,10 +48,13 @@ export function releaseNotes(text,{tag,commit,repo}) {
     return ']('+url+title+')';
   })+'\n';
 }
-export async function publish({ directory, tag, commit, repo, token, notes, request, createTag=false }) {
+export async function publish({ directory, tag, commit, repo, token, notes, request, createTag=false, refreshV008=false }) {
   if (!/^Natsummerance\/rust-ReadMD$/i.test(repo) || !/^[a-f\d]{40}$/.test(commit) || !/^[vV]\d+\.\d+\.\d+$/.test(tag)) throw Error('Invalid release target');
   if (tag.slice(1)!==version) throw Error('Tag and application version differ');
+  if(refreshV008 && (tag !== 'V0.0.8' || createTag)) throw Error('Invalid refresh target');
+  const original = refreshV008 ? 'd913bf7ef551247cdebcb48ee1566dfbdbfa5d7f' : commit;
   notes=releaseNotes(notes,{tag,commit,repo});
+  if(refreshV008) notes+='\n安装包源码见 [本次构建](https://github.com/'+repo+'/tree/'+commit+')。原有 V0.0.8 标签保留首次发布的源码。\n';
   const names=[...PACKAGE_NAMES,'SHA256SUMS.txt'];
   requireFiles(directory,names);
   const sums=parseChecksums(fs.readFileSync(path.join(directory,'SHA256SUMS.txt'),'utf8'));
@@ -70,7 +73,7 @@ export async function publish({ directory, tag, commit, repo, token, notes, requ
   const verifyRef=async ref=>{
     let object=ref?.object;
     for(let i=0;object?.type==='tag'&&i<5;i++)object=(await call('GET',base+'/git/tags/'+object.sha)).object;
-    if(object?.type!=='commit'||object.sha!==commit)throw Error('Release tag does not point to this verified build');
+    if(object?.type!=='commit'||object.sha!==original)throw Error('Release tag does not point to this verified build');
   };
   let ref=await call('GET',refRoute,undefined,{missing:createTag}),createdTag=false;
   if(!ref) {
@@ -87,9 +90,20 @@ export async function publish({ directory, tag, commit, repo, token, notes, requ
     ref=await call('GET',refRoute);
   }
   await verifyRef(ref);
+  // A refresh never moves a public tag. Refuse stale, divergent or unverified builds.
+  const checkMain = async () => {
+    const head=await call('GET',base+'/git/ref/heads/main');
+    if(head?.object?.type!=='commit'||head.object.sha!==commit)throw Error('Refresh requires the current main commit');
+  };
+  if(refreshV008) {
+    await checkMain();
+    const history=await call('GET',base+'/compare/'+original+'...'+commit+'?per_page=1');
+    if(history?.status!=='ahead'||history.merge_base_commit?.sha!==original)throw Error('Refresh must descend from the release tag');
+  }
   let release,createdDraft=false,publicationAttempted=false;
   try {
   release=await call('GET',base+'/releases/tags/'+tag,undefined,{missing:true});
+  if(refreshV008 && (!release || release.tag_name!==tag || release.draft || release.prerelease))throw Error('Refresh requires an existing public release');
   if(!release) {
     // The tag endpoint only promises published releases. Reuse an owned
     // draft after a failed upload instead of creating another release.
@@ -123,18 +137,35 @@ export async function publish({ directory, tag, commit, repo, token, notes, requ
     console.log('Candidate verified: '+file.name);
   }
   // Do not alter any public package until every candidate passed authentication.
+  if(refreshV008) {
+    await checkMain();
+    await verifyRef(await call('GET',refRoute));
+  }
+  const switched=[];
+  try {
   for(const file of files) {
     let old=(await assets()).find(a=>a.name===file.name);
     const next=staged.get(file.name);
     if(old)await call('PATCH',assetRoute(old.id),{name:'previous-'+old.id+'-'+file.name});
     try { await call('PATCH',assetRoute(next.id),{name:file.name}); }
     catch(error) { if(old)await call('PATCH',assetRoute(old.id),{name:file.name}); throw error; }
+    switched.push({old,next,name:file.name});
   }
   const final=await assets();
   for(const file of files)if(!authenticated(final.find(a=>a.name===file.name),file))throw Error('Final release checksum mismatch: '+file.name);
   publicationAttempted=true;
   await call('PATCH',base+'/releases/'+release.id,{name:'ReadMD '+tag,target_commitish:commit,body:notes,draft:false,prerelease:false,make_latest:'true'});
+  } catch(error) {
+    if(!publicationAttempted) {
+      for(const {old,next,name} of switched.reverse()) {
+        await call('PATCH',assetRoute(next.id),{name:prefix+name});
+        if(old)await call('PATCH',assetRoute(old.id),{name});
+      }
+    }
+    throw error;
+  }
   // Old packages remain recoverable until the complete replacement is verified.
+  const final=await assets();
   for(const a of final)if(/^previous-\d+-/.test(a.name)&&names.some(n=>a.name.endsWith('-'+n)))await call('DELETE',assetRoute(a.id));
   console.log('Formal release verified: '+tag+' at '+commit);
   } catch(error) {
@@ -166,6 +197,6 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     console.log('Verified '+PACKAGE_NAMES.length+' release packages and wrote SHA256SUMS.txt');
   } else {
     if(!process.env.GH_TOKEN)throw Error('GH_TOKEN is required');
-    await publish({directory,tag,commit:process.env.EXPECTED_COMMIT,repo:process.env.GH_REPO,token:process.env.GH_TOKEN,createTag:process.env.CREATE_RELEASE_TAG==='true',notes:fs.readFileSync(path.join(root,'RELEASE_NOTES.md'),'utf8')});
+    await publish({directory,tag,commit:process.env.EXPECTED_COMMIT,repo:process.env.GH_REPO,token:process.env.GH_TOKEN,createTag:process.env.CREATE_RELEASE_TAG==='true',refreshV008:process.env.REFRESH_V008==='true',notes:fs.readFileSync(path.join(root,'RELEASE_NOTES.md'),'utf8')});
   }
 }

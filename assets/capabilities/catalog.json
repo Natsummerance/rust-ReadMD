@@ -11,6 +11,22 @@
   },
   "packs": [
     {
+      "id": "paddleocr",
+      "version": "1.8.0-r1",
+      "platform": "universal",
+      "name": "PaddleOCR-VL-1.8",
+      "format": "stream-v2",
+      "features": [
+        "ocr-vl"
+      ],
+      "downloadBytes": 1454400510,
+      "installedBytes": 1937028188,
+      "sha256": "cae1cc9f63c7a9e1dd2ab9d5bacd6a3220310b90c19d9f72d580b05ab59d125b",
+      "manifestSha256": "4049fc8f0efcf10fb1af659bb9491bbc9e720c587aab5015acf0c8382c0645e0",
+      "url": "https://github.com/Natsummerance/tool-ReadMD/releases/download/paddleocr-vl-1.8-r1/readmd-paddleocr-1.8.0-r1-universal.readmd-pack",
+      "license": "Apache-2.0 / MIT / LLVM exception"
+    },
+    {
       "id": "pdfium",
       "version": "7881",
       "platform": "windows-x64",

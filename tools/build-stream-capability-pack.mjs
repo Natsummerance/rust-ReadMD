@@ -11,13 +11,19 @@ import {fileURLToPath} from 'node:url';
 const BUFFER=65536,MAX_MANIFEST=8*1048576,MAX_FILES=40000,MAX_FILE=256*1048576,MAX_DOWNLOAD=2*1073741824,MAX_EXPANDED=4*1073741824;
 const token=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(v)&&!['.','..'].includes(v);
 function safeName(name){return typeof name==='string'&&name.length<=240&&name.length>0&&/^[\x20-\x7e]+$/.test(name)&&name.split('/').every(p=>p&&p.length<=128&&!['.','..'].includes(p)&&!/[ .]$|[<>:"\\|?*]/.test(p)&&!/^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9]|lpt[1-9])$/i.test(p.split('.')[0].trimEnd()));}
+// Only the two upstream, digest-pinned GGUF blobs exceed the normal file budget.
+const modelFiles = new Map([
+    ['models/ocr.gguf', '01583c92c074f87c87b6b79f40097848fdc79c752eb312dd77dfed4af61414ac'],
+    ['models/vision.gguf', '7562bdda11508e21e988791409a01b2e65a7e7dd97d8ecd5baec475ec76ab567'],
+]);
+const fileLimit = entry => modelFiles.has(entry.path) && modelFiles.get(entry.path) === entry.sha256 ? 1024**3 : MAX_FILE;
 export function validateManifest(manifest,allowUnprepared=false){
   if(Buffer.byteLength(JSON.stringify(manifest))>MAX_MANIFEST)throw Error('Manifest budget');
   if(manifest.schema!==2||!token(manifest.id)||!token(manifest.version)||!token(manifest.platform)||!manifest.review||Array.isArray(manifest.review)||typeof manifest.review!=='object'||!Array.isArray(manifest.files)||!manifest.files.length||manifest.files.length>MAX_FILES||Object.keys(manifest).some(k=>!['schema','id','version','platform','files','review'].includes(k)))throw Error('Invalid v2 manifest');
   const names=new Set();let expanded=0,compressed=MAX_MANIFEST+12;
   for(const entry of manifest.files){
-    if(!safeName(entry.path)||names.has(entry.path.toLowerCase())||!Number.isSafeInteger(entry.size)||entry.size<0||entry.size>MAX_FILE||!/^[a-f0-9]{64}$/.test(entry.sha256)||Object.keys(entry).some(k=>!['path','size','compressedSize','sha256','executable'].includes(k))||('executable'in entry&&typeof entry.executable!=='boolean'))throw Error('Invalid v2 file entry');
-    if(!allowUnprepared&&(!Number.isSafeInteger(entry.compressedSize)||entry.compressedSize<20||entry.compressedSize>MAX_FILE+1048576))throw Error('Unprepared compression lock');
+    if(!safeName(entry.path)||names.has(entry.path.toLowerCase())||!Number.isSafeInteger(entry.size)||entry.size<0||entry.size>(manifest.id==='paddleocr'?fileLimit(entry):MAX_FILE)||!/^[a-f0-9]{64}$/.test(entry.sha256)||Object.keys(entry).some(k=>!['path','size','compressedSize','sha256','executable'].includes(k))||('executable'in entry&&typeof entry.executable!=='boolean'))throw Error('Invalid v2 file entry');
+    if(!allowUnprepared&&(!Number.isSafeInteger(entry.compressedSize)||entry.compressedSize<20||entry.compressedSize>(manifest.id==='paddleocr'?fileLimit(entry):MAX_FILE)+1048576))throw Error('Unprepared compression lock');
     names.add(entry.path.toLowerCase());expanded+=entry.size;compressed+=entry.compressedSize||0;
   }
   for(const name of names)for(let at=name.indexOf('/');at!==-1;at=name.indexOf('/',at+1))if(names.has(name.slice(0,at)))throw Error('File is also an archive parent');
@@ -30,7 +36,7 @@ async function compress(runtime,entry,output,gzipOS){
   if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||metadata.isSymbolicLink()||!metadata.isFile()||metadata.size!==entry.size)throw Error('Runtime entry differs from lock');
   const digest=crypto.createHash('sha256');let size=0,compressed=0;
   const check=new Transform({highWaterMark:BUFFER,transform(chunk,_encoding,next){size+=chunk.length;if(size>entry.size){next(Error('Runtime grew during compression'));return;}digest.update(chunk);next(null,chunk);}});
-  const sink=new Writable({highWaterMark:BUFFER,write(chunk,_encoding,next){compressed+=chunk.length;if(compressed>MAX_FILE+1048576){next(Error('Compressed entry budget'));return;}if(output)writeAll(output,chunk).then(()=>next(),next);else next();}});
+  const sink=new Writable({highWaterMark:BUFFER,write(chunk,_encoding,next){compressed+=chunk.length;if(compressed>fileLimit(entry)+1048576){next(Error('Compressed entry budget'));return;}if(output)writeAll(output,chunk).then(()=>next(),next);else next();}});
   let position=0;
   const header=new Transform({transform(chunk,_encoding,next){
     if(gzipOS!==undefined&&position<=9&&position+chunk.length>9){chunk=Buffer.from(chunk);chunk[9-position]=gzipOS;}

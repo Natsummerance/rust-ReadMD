@@ -5,7 +5,30 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+mod managed;
 mod table;
+pub(crate) use managed::{
+    check_directory, decode_response, probe_directory, supported, PACK, VERSION,
+};
+pub(crate) struct Recognition {
+    pub(crate) mode: Mode,
+    runtime: Option<crate::capability_packs::ResourceLease>,
+}
+impl Recognition {
+    pub(crate) fn image(&self, bytes: &[u8]) -> Result<String, OcrError> {
+        if let Some(lease) = &self.runtime {
+            let raw = managed::infer(
+                &lease.directory,
+                &crate::ocr_portable::paths().data_dir,
+                self.mode,
+                bytes,
+            )
+            .map_err(OcrError::from_portable)?;
+            return self.mode.markdown(&raw).map_err(OcrError::from_portable);
+        }
+        self.mode.image(bytes)
+    }
+}
 
 pub(crate) const ENGINE: &str = "paddleocr-vl-1.8";
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,7 +75,7 @@ fn program() -> Option<PathBuf> {
 
 // Configuration is distinct from a successful recognition.
 pub(crate) fn configured() -> bool {
-    program().is_some()
+    managed::present() || program().is_some()
 }
 fn invalid() -> String {
     "ocr_failed".to_owned()
@@ -70,18 +93,27 @@ impl Mode {
     }
 
     pub(crate) fn recognize(self, path: &str) -> Result<String, OcrError> {
-        if !configured() {
+        let runtime = if managed::present() {
+            Some(managed::acquire().map_err(OcrError::from_portable)?)
+        } else {
+            None
+        };
+        let job = Recognition {
+            mode: self,
+            runtime,
+        };
+        if job.runtime.is_none() && program().is_none() {
             return Err(OcrError::from_portable("ocr_no_engine".into()));
         }
         let ext = crate::ocr::splitext_lower(path);
         if ext == ".pdf" {
-            return crate::ocr::pdf_with_mode(path, OCR_MAX_PAGES, Some(self));
+            return crate::ocr::pdf_with_mode(path, OCR_MAX_PAGES, Some(&job));
         }
         if !OCR_IMAGE_EXTS.contains(&ext.as_str()) {
             return Err(OcrError::from_portable("ocr_invalid_image".into()));
         }
         let bytes = crate::ocr::read_image(path)?;
-        let result = self.image(&bytes)?;
+        let result = job.image(&bytes)?;
         Ok(if result.is_empty() {
             String::new()
         } else {

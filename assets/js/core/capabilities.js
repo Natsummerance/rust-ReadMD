@@ -16,6 +16,7 @@
     return translated(entry.labelKey) || entry.name || translated('capability.' + entry.id + '.name') || entry.id;
   }
   function description(entry) {
+    if (entry.id === 'paddleocr') return ['editor.text','editor.table','academic.equation'].map(key => t(key)).join(' · ') + ' · PDF';
     return translated(entry.descriptionKey) || entry.description || '';
   }
   async function request(body) {
@@ -55,7 +56,7 @@
   async function upload(file,id='',hooks={}){
     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>2*1024*1024*1024)throw Error('capability_pack_invalid');
     const prefix=new Uint8Array(await file.slice(0,12).arrayBuffer()),stream=prefix.length===12&&new TextDecoder().decode(prefix.slice(0,8))==='RMDPKG2\n';
-    if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
+    if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','paddleocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
     // Old generic JSON imports retain their existing contract; feature-entry
     // imports know their engine ID and use bounded chunks for either format.
     if(!id){if(file.size>128*1024*1024)throw Error('capability_pack_invalid');

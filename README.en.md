@@ -39,6 +39,8 @@ ReadMD brings reading, editing, conversion and publishing into one local workflo
 
 ## What's new in V0.0.8
 
+In the plugin library, search for [PaddleOCR-VL-1.8](https://github.com/Natsummerance/tool-ReadMD/releases/tag/paddleocr-vl-1.8-r1). The optional plugin reads text, tables and formulas on your device without Python.
+
 Select an unfamiliar phrase, choose **Explain**, then ask a follow-up right there. Translation starts in your interface language and lets you switch languages. Selecting text alone sends nothing.
 
 - **Read in place.** Translate, explain, summarize or ask a question without losing your place.
@@ -76,7 +78,7 @@ PDFs open for reading; “Edit original PDF” enables supported editing operati
 ## Local work and AI
 
 - Reading, editing and local conversion run on your computer. Web extraction, AI, email and other network operations require an explicit action and service configuration.
-- Review AI edits in blocks. Failed, cancelled and private chats do not persist partial chat history. Saving a document, accepting edits and completing a task have separate status.
+- Review AI edits in blocks. Failed, cancelled and private chats do not persist partial chat history. Save and Save As accept AI edits included in the successful write. Cancelling or failing to save keeps them available for review.
 - Share on a local network for reading, editing and suggestions. Shared content reaches the document file when you explicitly save locally.
 - Use BibTeX cards, academic blocks, formula editing, offline HTML presentations and desktop pets. Global pet keyboard/mouse monitoring follows Windows support.
 - Choose from 46 interface languages. Keys and placeholders have automated checks; some newer workflow messages remain in English.

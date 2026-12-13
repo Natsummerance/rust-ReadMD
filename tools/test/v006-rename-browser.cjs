@@ -96,11 +96,11 @@ async function main() {
     assert.equal(fs.readFileSync(oldPath, 'utf8'), source.replace('Original', 'Improved'));
     await stop(); await start();
     assert.equal(await page.evaluate(() => getActiveTab()?.name), 'original.md');
-    await until(() => page.evaluate(() => ReadMDReview.snapshot()?.document_id), 'pending review restored after failed rename');
+    await until(() => page.evaluate(() => ReadMDReview.snapshot()?.document_id), 'accepted review restored after failed rename');
     assert.equal(await page.evaluate(() => ReadMDReview.snapshot().document_id), reviewId);
-    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'pending');
+    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'accepted');
     assert.equal(fs.existsSync(path.join(docs, 'failed-target.md')), false);
-    report.checks.push('Injected recovery refusal and concurrent session autosave do not persist or replay an unstarted rename; real process restart retains the pending review');
+    report.checks.push('Injected recovery refusal and concurrent session autosave do not persist or replay an unstarted rename; real process restart retains the accepted review');
 
     phase = 'actual tab rename and post-rename save';
     await page.locator('.tab-item .tab-title').first().dblclick();
@@ -109,7 +109,7 @@ async function main() {
     await until(() => page.evaluate(() => getActiveTab()?.name === 'renamed.md' && !getActiveTab()?._renamePending), 'renamed tab');
     assert.equal(fs.existsSync(oldPath), false); assert.equal(fs.readFileSync(newPath, 'utf8'), source.replace('Original', 'Improved'));
     assert.equal(await page.evaluate(() => ReadMDReview.snapshot().document_id), reviewId);
-    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'pending');
+    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'accepted');
     await page.locator('#btn-edit').click(); await until(() => page.evaluate(() => state.editing && Boolean(window.cmView)), 'editor reopened');
     await page.evaluate(() => cmView.dispatch({ changes: { from: cmView.state.doc.length, insert: '\nSaved after rename.\n' } }));
     await page.evaluate(() => cmView.focus()); await page.keyboard.press('Control+z');
@@ -119,14 +119,14 @@ async function main() {
     await page.locator('#edit-save').click(); await until(() => page.evaluate(() => !state.editing && !getActiveTab().isDirty && !ReadMDReview.busy()), 'saved renamed file and restored reader');
     assert.match(fs.readFileSync(newPath, 'utf8'), /Saved after rename\./); assert.equal(fs.existsSync(oldPath), false);
     await page.evaluate(() => ReadMDSession.flush());
-    report.checks.push('Tab rename, later edit, keyboard undo/redo and save preserve the real file and the same pending review identity');
+    report.checks.push('Tab rename, later edit, keyboard undo/redo and save preserve the real file and the same accepted review identity');
 
     phase = 'actual process restart';
     await stop(); await start();
     assert.equal(await page.evaluate(() => getActiveTab()?.name), 'renamed.md');
     await until(() => page.evaluate(() => ReadMDReview.snapshot()?.document_id), 'review restored');
     assert.equal(await page.evaluate(() => ReadMDReview.snapshot().document_id), reviewId);
-    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'pending');
+    assert.equal(await page.evaluate(() => ReadMDReview.snapshot().changes[0].decision), 'accepted');
     assert.match(fs.readFileSync(newPath, 'utf8'), /Saved after rename\./);
     assert.deepEqual(report.pageErrors, []); report.checks.push('A fresh kernel and headless browser restore the renamed tab and review');
     report.passed = true;

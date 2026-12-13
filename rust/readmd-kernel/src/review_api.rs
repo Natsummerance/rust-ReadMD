@@ -733,6 +733,7 @@ impl SaveGuard {
             .ok_or_else(|| error("review_invalid_request"))?;
         let result=app.review.handle(&json!({
             "action":"prepare_save","document_id":source["document_id"],"generation":review["generation"],
+            "accept_saved_ai":review["accept_saved_ai"] == true,
             "review_revision":review["review_revision"],"call_id":call,"content":normalize(raw),
             "disk_revision":before,"expected_disk_revision":expected,"saved_content":normalize(planned),
             "edit_steps":steps,"restore_projections":restore_projections,"history_projections":history_projections,"resource_receipts":resource_receipts,"encoding":encoding,"line_ending":ending(planned),

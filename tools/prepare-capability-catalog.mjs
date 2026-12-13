@@ -23,6 +23,7 @@ export function prepareCatalog({inputs,release,capabilities=assets}) {
     verifyLocalPack(bytes,lock,entry);return entry;
   });
   if(new Set(packs.map(p=>p.id)).size!==4)throw Error('One package per supported engine is required');
+  packs.push(...existing.packs.filter(p => p.id === 'paddleocr'));
   const catalog={...existing,release:tag,packs};validateCatalog(catalog);
   if(before&&!fs.readFileSync(catalogFile).equals(before))throw Error('Catalog changed during preparation');
   const temporary=catalogFile+'.'+crypto.randomUUID()+'.partial';

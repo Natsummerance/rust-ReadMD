@@ -210,6 +210,10 @@ struct Checkpoint {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SaveIntent {
+    // Only explicit foreground saves opt in. Persist this with the intent so
+    // recovery reaches the same decision after a crash between write and ACK.
+    #[serde(default)]
+    accept_saved_ai: bool,
     intent_id: String,
     generation: u64,
     review_revision: u64,
@@ -970,7 +974,14 @@ fn persist(tx: &Transaction<'_>, document: &Document) -> Result<(), &'static str
     )
 }
 fn snapshot(document: &Document) -> Value {
-    let changes = public_changes(&document.changes, &document.content);
+    let mut changes = public_changes(&document.changes, &document.content);
+    let saved: HashSet<_> = document.checkpoint.changes.iter()
+        .filter(|c| c.decision == "accepted").map(|c| c.id.as_str()).collect();
+    for (raw, view) in document.changes.iter().zip(&mut changes) {
+        if raw.decision == "accepted" && saved.contains(raw.id.as_str()) {
+            view["saved"] = json!(true);
+        }
+    }
     let mut value = json!({"document_id":document.document_id,"path":document.path,"content":document.content,
         "generation":document.generation,"revision":document.revision,"review_revision":document.review_revision,
         "disk_revision":document.disk_revision,"encoding":document.encoding,"line_ending":document.line_ending,
@@ -1396,7 +1407,11 @@ fn map_changes(
                 }
             } else if change.decision != "withdrawn" {
                 change.taken_over = true;
-                change.decision = "conflict".into();
+                if change.decision != "accepted" || !document.checkpoint.changes.iter()
+                    .any(|prior| prior.id == change.id && prior.decision == "accepted")
+                {
+                    change.decision = "conflict".into();
+                }
             }
         }
         if touched || prior != (change.from, change.to) {
@@ -2030,6 +2045,7 @@ fn prepare_save(
         return Err("review_invalid_request");
     }
     let mut intent = SaveIntent {
+        accept_saved_ai: request["accept_saved_ai"] == true,
         intent_id: Uuid::new_v4().to_string(),
         generation: document.generation,
         review_revision: document.review_revision,
@@ -2179,6 +2195,25 @@ fn finish_intent(
         record_action(tx, document, "save_resource_projection", "system", Vec::new(), &content, before_changes, None)?;
     }
     resource_history::attach(document,&intent.history_projections)?;
+    if intent.accept_saved_ai {
+        // The frozen generation and the exact on-disk bytes have been checked.
+        // A manual takeover accepts the user's current text. Never apply a
+        // proposal, rewrite text, or introduce a separate undo step on save.
+        let mut accepted = false;
+        for change in &mut document.changes {
+            if change.origin == "ai" && change.application == "applied"
+                && matches!(change.decision.as_str(), "pending" | "conflict")
+            {
+                change.decision = "accepted".into();
+                change.version = next_counter(document.review_revision)?;
+                change.last_event_id = next_counter(document.last_event_id)?;
+                accepted = true;
+            }
+        }
+        if accepted {
+            document.review_revision = next_counter(document.review_revision)?;
+        }
+    }
     document.path = intent.target_path.clone();
     document.disk_revision = disk.into();
     document.encoding = intent.encoding.clone();

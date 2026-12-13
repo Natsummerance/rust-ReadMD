@@ -119,6 +119,11 @@ fn validate_entry(entry: &Value) -> ApiResult<()> {
     let sha = entry["sha256"].as_str().unwrap_or("");
     let offline = entry["delivery"] == "offline-only";
     let bundled = entry["delivery"] == "bundled";
+    if entry["id"] == crate::ocr_vl::PACK && (entry["format"] != "stream-v2"
+        || entry["platform"] != "universal" || entry["version"] != crate::ocr_vl::VERSION
+        || entry["url"] != "https://github.com/Natsummerance/tool-ReadMD/releases/download/paddleocr-vl-1.8-r1/readmd-paddleocr-1.8.0-r1-universal.readmd-pack") {
+        return Err(failure("capability_catalog_invalid"));
+    }
     let media = matches!(entry["id"].as_str(),
         Some(crate::whisper_cpp::WHISPER_ID | crate::whisper_cpp::DECODER_ID));
     if entry.get("delivery").is_some() && !offline && !bundled { return Err(failure("capability_catalog_invalid")); }
@@ -148,7 +153,7 @@ fn validate_entry(entry: &Value) -> ApiResult<()> {
     };
     if !matches!(
         entry["id"].as_str(),
-        Some("pdfium" | "typst" | "ocr" | "fonts" | "latex" | "node"
+        Some("pdfium" | "typst" | "ocr" | "fonts" | "latex" | "node" | crate::ocr_vl::PACK
             | crate::whisper_cpp::WHISPER_ID | crate::whisper_cpp::DECODER_ID)
     ) || !entry["version"].as_str().is_some_and(|s| {
         !s.is_empty()
@@ -273,7 +278,7 @@ fn download(app: &Arc<App>, entry: &Value, id: &str, _transfer: crate::capabilit
         return install(app, verified.path(), "pdfium", id);
     }
     let url = entry["url"].as_str().ok_or("capability_catalog_invalid")?;
-    let budget = Duration::from_secs(600);
+    let budget = Duration::from_secs(if entry["id"] == crate::ocr_vl::PACK { 3600 } else { 600 });
     let agent = crate::updater::update_agent_with_read_timeout(budget, 0, Duration::from_secs(2));
     let deadline = Instant::now() + budget;
     let mut last_error = "capability_download_failed";

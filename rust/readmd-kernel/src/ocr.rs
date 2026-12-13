@@ -578,7 +578,7 @@ pub fn ocr_pdf_to_md(path: &str, max_pages: usize) -> Result<String, OcrError> {
 pub(crate) fn pdf_with_mode(
     path: &str,
     max_pages: usize,
-    mode: Option<crate::ocr_vl::Mode>,
+    mode: Option<&crate::ocr_vl::Recognition>,
 ) -> Result<String, OcrError> {
     use crate::ocr_vl::Mode;
     let engine = if mode.is_none() { pick_engine() } else { None };
@@ -589,7 +589,7 @@ pub(crate) fn pdf_with_mode(
     };
     // Preserve usable digital text. An explicit structure request, however,
     // needs the rendered geometry even when a searchable layer is present.
-    let structured = matches!(mode, Some(Mode::Table | Mode::Formula));
+    let structured = matches!(mode.map(|job|job.mode), Some(Mode::Table | Mode::Formula));
     let needs_ocr = |t: &str| {
         structured
             || t.chars().filter(|c| !c.is_whitespace()).take(16).count() < 16

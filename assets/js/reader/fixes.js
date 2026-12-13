@@ -11,8 +11,23 @@ const fixLabels = new WeakMap();
 
 function fixLabel(element, text) {
   if (!element) return;
-  fixLabels.set(element, text);
-  element.textContent = text();
+  const render = () => {
+    const label = text();
+    element.textContent = label;
+    if (element.tagName !== 'LI') return;
+    const split = label.indexOf(' · ');
+    if (split > 0 && !element.classList.contains('empty')) {
+      const line = document.createElement('span');
+      line.className = 'fix-line'; line.textContent = label.slice(0, split);
+      const message = document.createElement('span');
+      message.textContent = label.slice(split + 3);
+      element.replaceChildren(line, message);
+    } else if (element.classList.contains('empty') && window.ReadMDIcon) {
+      element.insertAdjacentHTML('afterbegin', window.ReadMDIcon('check'));
+    }
+  };
+  fixLabels.set(element, render);
+  render();
 }
 
 function describeReaderFix(fix) {
@@ -32,7 +47,7 @@ function localizeFixReport() {
   if ($('fix-modal')?.classList.contains('hidden')) return;
   for (const element of [$('fix-count'), ...($('fix-list')?.children || [])]) {
     const text = element && fixLabels.get(element);
-    if (text) element.textContent = text();
+    if (text) text();
   }
 }
 
@@ -79,6 +94,9 @@ async function inspectCurrentDocument(generation) {
       fixLabel(status, () => i18n.t('inspection.changed')); return;
     }
     if (!response.ok || !result.ok) throw new Error('inspection_failed');
+    status.hidden = !result.diagnostics.length && !result.truncated;
+    const clean = list?.querySelector?.('.empty');
+    if (clean) clean.hidden = !status.hidden;
     fixLabel(status, () => i18n.t('inspection.summary', { count: result.diagnostics.length }));
     for (const issue of result.diagnostics) {
       const row = document.createElement('li');
@@ -180,7 +198,7 @@ async function runSaveDocumentFix() {
     if (!stamp || !ownsDocumentFix(owner) || Boolean(state.editing) !== editing) throw documentFixFailure('review_stale_generation');
     if (editing) {
       // saveAs captures the actual editor/Review draft, resources and target.
-      // It preserves pending decisions; a save is not an accept operation.
+      // Only a verified write accepts the applied AI changes in this snapshot.
       $('fix-modal')?.classList.add('hidden');
       if (window.ReadMDReview.snapshot(owner.tab)?.changes?.some(change => change.decision === 'pending')) showToast(documentFixText('fixes.savePending', 'review.pending'));
       return await saveAs();

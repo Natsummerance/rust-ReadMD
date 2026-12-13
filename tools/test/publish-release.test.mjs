@@ -179,3 +179,26 @@ test('a failed replacement restores that public package name',async t=>{
   assert.equal(f.all.find(a=>a.id===1).name,PACKAGE_NAMES[0]);
   assert.ok(f.events.every(x=>x.method!=='DELETE'));
 });
+
+test('V0.0.8 refresh requires a public release and a verified descendant without moving the tag', {skip:version!=='0.0.8'}, async t=>{
+  const original='d913bf7ef551247cdebcb48ee1566dfbdbfa5d7f';
+  for(const failure of ['stale','diverged','missing','changed','']) {
+    const f=fixture(t,{newRelease:failure==='missing'});
+    let checks=0;
+    const request=async(method,route,...rest)=>{
+      if(route.endsWith('/git/ref/tags/V0.0.8'))return {object:{type:'commit',sha:original}};
+      if(route.endsWith('/git/ref/heads/main'))return {object:{type:'commit',sha:failure==='stale'||(++checks>1&&failure==='changed')?original:f.commit}};
+      if(route.includes('/compare/'))return {status:failure==='diverged'?'diverged':'ahead',merge_base_commit:{sha:original}};
+      return f.request(method,route,...rest);
+    };
+    const result=publish({...f,request,refreshV008:true});
+    if(failure) {
+      await assert.rejects(result,/Refresh/);
+      assert.equal(f.events.some(e=>e.method==='PATCH'||e.method==='DELETE'),false);
+    } else {
+      await result;
+      assert.match(f.events.find(e=>e.route.endsWith('/releases/4')&&e.method==='PATCH').data.body,/tree\/a{40}/);
+    }
+    assert.equal(f.events.some(e=>e.route.includes('/git/refs')),false);
+  }
+});

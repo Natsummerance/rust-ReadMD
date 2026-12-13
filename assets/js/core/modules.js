@@ -12,6 +12,12 @@ function startModules() {
   pollModules();
 }
 
+// Installation and removal can happen after the initial module poll has stopped.
+// Re-read the backend so an independently configured local engine also survives removal.
+for (const event of ['readmd:capability-installed', 'readmd:capability-removed']) {
+  window.addEventListener(event, e => { if (e.detail?.id === 'paddleocr') void pollModules(); });
+}
+
 async function pollModules() {
   try {
     const r = await apiFetch('/api/modules');

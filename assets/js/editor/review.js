@@ -720,7 +720,7 @@ window.ReadMDReview = (() => {
     if (expected != null && lf(expected) !== rec?.local) return false;
     if (!rec?.snapshot || rec.unsupported) return null;
     rec.saving = true; refresh(rec);
-    return cas(rec);
+    return { ...cas(rec), accept_saved_ai: true };
   }
   function saveStageEdits(before, stages, finalContent) {
     // Compose a piece table, retaining original source spans. Inserted text is
@@ -894,7 +894,7 @@ window.ReadMDReview = (() => {
   }
   function projectedChanges(rec) {
     if (!rec?.snapshot) return [];
-    return rec.snapshot.changes.filter(change => change.decision !== 'withdrawn').map(change => {
+    return rec.snapshot.changes.filter(change => change.decision !== 'withdrawn' && !(change.decision === 'accepted' && change.saved)).map(change => {
       let from = change.from, to = change.to, canCompare = change.decision === 'conflict' || Boolean(change.taken_over);
       let conflict = canCompare && change.decision !== 'accepted';
       for (const pending of rec.queue) {
@@ -924,7 +924,11 @@ window.ReadMDReview = (() => {
     const summary = document.createElement('summary'); summary.title = contextLabel; summary.setAttribute('aria-label', contextLabel); summary.textContent = '⋯'; more.appendChild(summary);
     const menu = document.createElement('span'); menu.className = 'review-context-menu';
     for (const [key, action] of [['review.previous', 'previous'], ['review.next', 'next'], ['review.acceptAll', 'accept-all'], ['review.withdrawAll', 'withdraw-all']]) {
-      const el = document.createElement('button'); el.type = 'button'; el.textContent = t(key); el.dataset.reviewAction = action; menu.appendChild(el);
+      const el = document.createElement('button'); el.type = 'button'; el.textContent = t(key); el.dataset.reviewAction = action;
+      if (window.ReadMDIcon) el.insertAdjacentHTML('afterbegin', window.ReadMDIcon({
+        previous: 'arrow', next: 'arrow', 'accept-all': 'check', 'withdraw-all': 'refresh'
+      }[action]));
+      menu.appendChild(el);
     }
     let keepCurrent;
     if (change.conflict) {
@@ -971,6 +975,11 @@ window.ReadMDReview = (() => {
     const footer = document.getElementById('statusbar'); if (!footer) return;
     let marker = document.getElementById('status-review');
     const changes = rec?.snapshot?.changes || [], pending = changes.filter(change => change.decision === 'pending').length;
+    if (rec?.snapshot && !pending && !changes.some(c => c.decision === 'conflict')) {
+      document.querySelectorAll?.('.ai-review-receipt').forEach(el => {
+        if (el.dataset.tabId === String(rec.tab.id)) el.remove();
+      });
+    }
     const conflict = Boolean(rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
     if (!marker && (pending || conflict)) {
       marker = document.createElement('button'); marker.id = 'status-review'; marker.type = 'button'; marker.className = 'status-review';

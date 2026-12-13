@@ -495,3 +495,41 @@ fn durable_api_real_windows_exclusive_file_lock_preserves_original_and_draft() {
     assert_eq!(current["changes"][0]["decision"], "pending");
     assert!(current["save_intent"].is_null());
 }
+
+#[test]
+fn foreground_save_accepts_only_written_ai_and_keeps_text_undoable_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = app(root.path());
+    let file = root.path().join("保存测试.md");
+    std::fs::write(&file, "甲乙丙").unwrap();
+    let initial = open(&runtime, &file);
+    let proposed = mutate(&runtime, &initial, "ai", "propose", json!({"origin":"ai",
+        "edits":[source_edit(&initial,"甲","一",0),source_edit(&initial,"丙","三",0)]}));
+    let mut stale = save_body(&file, &proposed);
+    stale["review_session"]["accept_saved_ai"] = json!(true);
+    let manual = mutate(&runtime, &proposed, "hand", "edit",
+        json!({"origin":"editor","edits":[source_edit(&proposed,"三","手改",0)]}));
+    assert_ne!(api(&runtime, "/api/save", &stale).0, 200);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "甲乙丙");
+    let mut request = save_body(&file, &manual);
+    request["review_session"]["accept_saved_ai"] = json!(true);
+    let (status, saved) = api(&runtime, "/api/save", &request);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["review"]["content"], "一乙手改");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "\u{feff}一乙手改");
+    drop(runtime);
+    let runtime = app(root.path());
+    let reopened = open(&runtime, &file);
+    assert_eq!(reopened["changes"].as_array().unwrap().len(), 2);
+    for change in reopened["changes"].as_array().unwrap() {
+        assert_eq!(change["decision"], "accepted");
+        assert_eq!(change["saved"], true);
+    }
+    let undo = mutate(&runtime, &reopened, "back", "undo", json!({}));
+    assert_eq!(undo["content"], "一乙三");
+    let redo = mutate(&runtime, &undo, "again", "redo", json!({}));
+    assert_eq!(redo["content"], "一乙手改");
+    let later = mutate(&runtime, &redo, "later", "propose",
+        json!({"origin":"ai","edits":[source_edit(&redo,"乙","二",0)]}));
+    assert_eq!(later["changes"].as_array().unwrap().last().unwrap()["decision"], "pending");
+}

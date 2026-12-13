@@ -11,6 +11,18 @@ export function validateCatalog(catalog) {
   if (catalog?.schema !== 1 || catalog.repository !== repository || !safe(catalog.release) || !Array.isArray(catalog.packs) || !catalog.packs.length) throw Error('Invalid owned capability catalog');
   const identities = new Set();
   for (const p of catalog.packs) {
+    // Separately released, reviewed GGUF stream. Do not widen JSON pack budgets.
+    if (p.id === 'paddleocr') {
+      const key = p.id + ':' + p.platform;
+      if (p.platform !== 'universal' || p.version !== '1.8.0-r1' || p.format !== 'stream-v2'
+          || p.delivery !== undefined || identities.has(key) || !digest(p.sha256) || !digest(p.manifestSha256)
+          || !Number.isSafeInteger(p.downloadBytes) || p.downloadBytes <= 0 || p.downloadBytes > 2*1073741824
+          || !Number.isSafeInteger(p.installedBytes) || p.installedBytes <= 0 || p.installedBytes > 4*1073741824
+          || p.url !== 'https://github.com/Natsummerance/tool-ReadMD/releases/download/paddleocr-vl-1.8-r1/readmd-paddleocr-1.8.0-r1-universal.readmd-pack')
+        throw Error('Invalid paddleocr pack');
+      identities.add(key);
+      continue;
+    }
     if (!['pdfium', 'typst', 'ocr', 'fonts'].includes(p.id) || !safe(p.version) || !safe(p.platform) || !digest(p.sha256) || !Number.isSafeInteger(p.downloadBytes) || p.downloadBytes <= 0 || p.downloadBytes > 128 * 1048576 || !Number.isSafeInteger(p.installedBytes) || p.installedBytes <= 0) throw Error('Invalid capability identity or size');
     const identity = p.id + ':' + p.platform;
     if (identities.has(identity)) throw Error('Duplicate capability/platform');
@@ -39,7 +51,7 @@ export function validateCatalog(catalog) {
 // additions. Neither belongs in an online release's catalog or upload list.
 export function onlineReleaseCatalog(catalog) {
   validateCatalog(catalog);
-  const published={...catalog,packs:catalog.packs.filter(entry=>entry.delivery!=='bundled')};
+  const published={...catalog,packs:catalog.packs.filter(entry=>entry.delivery!=='bundled' && entry.id!=='paddleocr')};
   delete published.offlinePacks;
   if(!published.packs.length)throw Error('No online release packs');
   return published;

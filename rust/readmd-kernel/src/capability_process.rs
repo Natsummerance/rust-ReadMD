@@ -131,7 +131,7 @@ fn location(data:&Path,id:&str,key:Key)->ApiResult<(PathBuf,PathBuf)> {
     // Callers additionally resolve a fixed capability Spec. Keep this module
     // incapable of naming arbitrary paths even when invoked incorrectly.
     let name=match key {
-        Key::Resource if matches!(id, "pdfium" | "typst" | "ocr" | "fonts" | "latex" | "node"
+        Key::Resource if matches!(id, "pdfium" | "typst" | "ocr" | "fonts" | "latex" | "node" | crate::ocr_vl::PACK
             | crate::whisper_cpp::WHISPER_ID | crate::whisper_cpp::DECODER_ID) => format!("{id}.lock"),
         Key::Worker(index) if index < WORKER_SLOTS
             && matches!(id, "latex" | "typst" | "ocr" | "node" | crate::whisper_cpp::WHISPER_ID) =>

@@ -18,6 +18,7 @@ mod transaction;
 mod replacement;
 mod staging;
 mod legacy;
+pub(crate) mod receipt;
 mod history;
 mod paths;
 mod space;
@@ -96,6 +97,11 @@ fn spec(id: &str) -> ApiResult<Spec> {
             id: crate::whisper_cpp::DECODER_ID,
             version: crate::whisper_cpp::DECODER_VERSION,
             platform: platform(),
+        }),
+        crate::ocr_vl::PACK if crate::ocr_vl::supported() => Ok(Spec {
+            id: crate::ocr_vl::PACK,
+            version: crate::ocr_vl::VERSION,
+            platform: "universal",
         }),
         "ocr" if platform() != "unsupported" => Ok(Spec {
             id: "ocr",
@@ -777,6 +783,7 @@ fn probe(id: &str, directory: &Path, data: &Path) -> Result<(), String> {
     match id {
         ID => crate::pdf_workspace::probe_directory(directory)
             .map_err(|_| "capability_pack_invalid".into()),
+        crate::ocr_vl::PACK => crate::ocr_vl::probe_directory(directory, data),
         "ocr" => crate::ocr_portable::probe_directory(directory,data),
         "fonts" => crate::publication_fonts::probe_directory(directory),
         "latex" => crate::latex_compile::probe_directory(directory,data),
@@ -787,6 +794,10 @@ fn probe(id: &str, directory: &Path, data: &Path) -> Result<(), String> {
     }
 }
 fn probe_installed(id: &str, directory: &Path, data: &Path, assets: &Path, lock: &Value) -> Result<(), String> {
+    if id == crate::ocr_vl::PACK {
+        crate::capability_delivery::checked_entry(assets, id).map_err(|e|e.code)?;
+        return crate::ocr_vl::check_directory(directory,lock);
+    }
     if crate::whisper_cpp::is_media_pack(id) {
         crate::capability_delivery::checked_entry(assets, id).map_err(|error| error.code)?;
         return crate::whisper_cpp::installed_probe(directory, lock);
@@ -1139,7 +1150,7 @@ fn operate(
     let target = pack_root.join(selected.version);
     let expected = lock_for(&app.paths.assets_dir, selected)?;
     let is_pdf = selected.id == ID;
-    let is_media = crate::whisper_cpp::is_media_pack(selected.id);
+    let uses_receipt = crate::whisper_cpp::is_media_pack(selected.id) || selected.id == crate::ocr_vl::PACK;
     let set_pdf = |ready: bool| module_state(app, selected.id, ready);
     let installed_probe = || probe_installed(id, &target, &app.paths.data_dir, &app.paths.assets_dir, &expected);
     // All cooperating desktop, MCP and installer processes use this stable
@@ -1178,10 +1189,10 @@ fn operate(
         // Recheck blocking transactions after the cross-process transition.
         // Media probes ran at installation. This check reads the successful
         // receipt and verifies the installed inventory even when it is busy.
-        let valid = reader.valid(&app.paths.assets_dir,&expected)? && (!is_media || installed_probe().is_ok());
+        let valid = reader.valid(&app.paths.assets_dir,&expected)? && (!uses_receipt || installed_probe().is_ok());
         let busy_before_probe=reader.busy.or_else(||local_busy_code(app,id));
         let probed=if valid && busy_before_probe.is_none() {
-            Some(if is_media { Ok(()) } else { installed_probe() })
+            Some(if uses_receipt { Ok(()) } else { installed_probe() })
         } else { None };
         let probe_busy=probed.as_ref().and_then(|result|result.as_ref().err()).filter(|code|
             matches!(code.as_str(),"capability_install_busy"|"pdf_busy"|"ocr_busy"|"typst_busy"|"latex_busy"))
@@ -1223,7 +1234,7 @@ fn operate(
         };
         set_pdf(false);
         let cleanup_pending = preserved.cleanup_pending
-            || (is_media && !crate::whisper_cpp::clear_install_probe(&pack_root, &expected));
+            || (uses_receipt && !receipt::clear_install_probe(&pack_root, &expected));
         return ok_json(
             json!({"ok":true,"id":selected.id,"installed":false,"unknown_files_preserved":preserved.unknown,"cleanup_pending":cleanup_pending}),
         );
@@ -1232,7 +1243,7 @@ fn operate(
         return Err(error());
     }
     let pack = pack.ok_or_else(error)?;
-    if is_media && matches!(&pack, Input::Json(_)) { return Err(error()); }
+    if uses_receipt && matches!(&pack, Input::Json(_)) { return Err(error()); }
     hooks.check()?;
     // Hold profile-wide admission across extraction/probe/commit. Different
     // capability writers in another process must not both spend the same
@@ -1398,7 +1409,7 @@ fn operate(
     shared_admission.verify()?;
     space::verify(&installation_space)?;
     (hooks.committing)()?;
-    if is_media { crate::whisper_cpp::record_install_probe(&pack_root, &expected)?; }
+    if uses_receipt { receipt::record_install_probe(&pack_root, &expected)?; }
     if unchanged {
         let cleanup = staging.cleanup();
         set_pdf(true);

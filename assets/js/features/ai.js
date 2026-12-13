@@ -184,7 +184,11 @@ function initAiComposerUx() {
   if (send && !$('ai-review-edit')) {
     const reviewEdit = document.createElement('button');
     reviewEdit.id = 'ai-review-edit'; reviewEdit.type = 'button'; reviewEdit.className = 'new-chat-btn';
-    reviewEdit.textContent = window.i18n.t('review.aiEdit'); reviewEdit.dataset.i18n = 'review.aiEdit';
+    reviewEdit.title = window.i18n.t('review.aiEdit');
+    reviewEdit.setAttribute('aria-label', reviewEdit.title);
+    reviewEdit.dataset.i18nTitle = reviewEdit.dataset.i18nAria = 'review.aiEdit';
+    if (window.ReadMDIcon) reviewEdit.innerHTML = window.ReadMDIcon('edit');
+    else reviewEdit.textContent = reviewEdit.title;
     reviewEdit.addEventListener('click', () => runAi('modify'));
     send.before(reviewEdit);
   }
@@ -236,7 +240,13 @@ function initAiComposerUx() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAiComposerUx); else initAiComposerUx();
 
-async function loadAiOnDemand() {
+let aiConfigLoading = null;
+function loadAiOnDemand() {
+  if (!aiConfigLoading) aiConfigLoading = initializeAiConnection().finally(() => { aiConfigLoading = null; });
+  return aiConfigLoading;
+}
+
+async function initializeAiConnection() {
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   setAiConnectionState('loading', _t('ai.statusReading') || '');
   try { await apiFetch('/api/modules/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'ai' }) }); } catch (e) { /* old servers use the normal poll path */ }
@@ -325,6 +335,11 @@ function getLocalizedSkillName(t) {
     const directSkill = _t('skill.' + t.id + '.name');
     if (directSkill && directSkill !== 'skill.' + t.id + '.name') return directSkill;
   }
+  if (t.builtin && t.name?.startsWith('readmd-')) {
+    const label = { 'readmd-export-style': 'export.stylePreset', 'readmd-localization': 'reading.translate', 'readmd-humanizer': 'ai.polish' }[t.name];
+    if (label) return _t(label);
+    return t.name.slice(7).split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  }
   return t.name || t.id || '';
 }
 
@@ -372,7 +387,7 @@ function fillAiTemplates() {
     items.forEach(t => {
       const o = document.createElement('option');
       o.value = t.id;
-      o.textContent = (t.builtin ? '◆ ' : '◇ ') + getLocalizedSkillName(t);
+      o.textContent = getLocalizedSkillName(t);
       optgroup.appendChild(o);
     });
     sel.appendChild(optgroup);
@@ -401,10 +416,19 @@ function onAiTemplateChange() {
 
 function openTplModal() {
   $('tpl-modal').classList.remove('hidden');
-  if (!state.ai.templates.length) loadAiPrompts();
+  if (!state.ai.templates.length) {
+    loadAiPrompts().then(() => {
+      if (!$('tpl-modal').classList.contains('hidden') && !$('tpl-id').value && !$('tpl-name').value) refreshTplSelection();
+    });
+  } else refreshTplSelection();
+}
+
+function refreshTplSelection() {
   renderTplList();
-  const cur = state.ai.templateId || (state.ai.templates[0] && state.ai.templates[0].id) || null;
-  selectTpl(cur);
+  const items = Array.from($('tpl-list').querySelectorAll('[role="option"]'));
+  const current = items.find(item => item.dataset.id === state.ai.templateId) || items[0];
+  selectTpl(current?.dataset.id || null);
+  current?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function renderTplList() {
@@ -451,11 +475,15 @@ function renderTplList() {
       const li = document.createElement('li');
       const disabled = !t.builtin && t.metadata && t.metadata.enabled === false;
       const displayName = getLocalizedSkillName(t);
-      li.textContent = (t.builtin ? '◆ ' : '◇ ') + displayName + (disabled ? ' ⏸' : '');
+      const caption = document.createElement('span');
+      caption.textContent = displayName;
+      if (window.ReadMDIcon) li.innerHTML = window.ReadMDIcon(disabled ? 'eyeOff' : t.builtin ? 'book' : 'file');
+      li.appendChild(caption);
+      li.classList.toggle('active', $('tpl-id')?.value === t.id);
       li.dataset.id = t.id;
       li.setAttribute('role', 'option');
       li.tabIndex = 0;
-      li.setAttribute('aria-selected', 'false');
+      li.setAttribute('aria-selected', String($('tpl-id')?.value === t.id));
       li.title = displayName
         + (t.user ? (' · ' + (_t('ai.hasUserTpl') || '')) : '')
         + (disabled ? (' · ' + (_t('tpl.disable') || '')) : '');
@@ -518,8 +546,8 @@ function renderSkillOverview(t) {
   }
   const facts = document.createElement('div');
   facts.className = 'tpl-skill-facts';
-  const scopeLabel = t.builtin ? _t('ai.officialPresets') : _t('ai.customConnections');
-  appendSkillFact(facts, scopeLabel, '◫ ');
+  const scopeLabel = t.builtin ? _t('ai.officialPresets') : _t('ai.tplCategory.custom');
+  appendSkillFact(facts, scopeLabel);
   if (!t.builtin) {
     const disabled = !!(t.metadata && t.metadata.enabled === false);
     appendSkillFact(facts, disabled ? (_t('tpl.disable') || '') : (_t('tpl.enable') || ''), '● ');
@@ -1245,13 +1273,15 @@ function renderAiSessionSelect() {
   }
   const list = $('ai-history-list');
   if (!list) return;
+  if ($('ai-history-clear')) $('ai-history-clear').disabled = !state.ai.sessions?.length;
   const q = ($('ai-history-search') && $('ai-history-search').value || '').trim().toLowerCase();
   list.innerHTML = '';
   const rows = (state.ai.sessions || []).filter(s => !q || (s.title || '').toLowerCase().includes(q));
   if (!rows.length) {
     const empty = document.createElement('div');
     empty.className = 'ai-history-empty';
-    empty.textContent = _t('ai.historyEmpty') || '';
+    empty.textContent = _t(q ? 'ux.noResults' : 'ai.historyEmpty') || '';
+    if (window.ReadMDIcon) empty.insertAdjacentHTML('afterbegin', window.ReadMDIcon(q ? 'search' : 'clock'));
     list.appendChild(empty);
     return;
   }
@@ -1262,9 +1292,17 @@ function renderAiSessionSelect() {
     load.querySelector('strong').textContent = s.title || (_t('ai.untitledSession') || '');
     load.querySelector('small').textContent = fmtTime(s.updated) + ' · ' + (s.msgCount || 0) + ' ' + (_t('ai.msgCountUnit') || '');
     load.addEventListener('click', async () => { await onAiSessionChange(s.id); closeAiModal('ai-history-modal'); });
-    const rename = document.createElement('button'); rename.className = 'tb-btn'; rename.textContent = _t('tabs.rename') || ''; rename.title = _t('ai.renameSession') || '';
+    const rename = document.createElement('button');
+    rename.className = 'tb-btn icon'; rename.title = _t('ai.renameSession');
+    rename.setAttribute('aria-label', rename.title);
+    if (window.ReadMDIcon) rename.innerHTML = window.ReadMDIcon('pen');
+    else rename.textContent = rename.title;
     rename.addEventListener('click', () => renameAiSession(s));
-    const del = document.createElement('button'); del.className = 'tb-btn'; del.textContent = _t('tpl.delete') || ''; del.title = _t('ai.deleteSession') || '';
+    const del = document.createElement('button');
+    del.className = 'tb-btn icon'; del.title = _t('ai.deleteSession');
+    del.setAttribute('aria-label', del.title);
+    if (window.ReadMDIcon) del.innerHTML = window.ReadMDIcon('trash');
+    else del.textContent = del.title;
     del.addEventListener('click', async () => {
       if (!await confirmAction({
         title: _t('ai.deleteSession'),
@@ -2180,6 +2218,7 @@ function updateAiRawButtons() {
 }
 
 async function loadAiModels() {
+  if (aiConfigLoading) await aiConfigLoading;
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   const baseUrl = $('ai-base-url').value.trim();
   const key = $('ai-key').value.trim();
@@ -2387,7 +2426,7 @@ async function runAiRequest(action, preparationOwner) {
         ranges: isSelection ? [{ from: targetInfo.from, to: targetInfo.to }] : undefined }, reviewStamp, reviewTab);
       if (getActiveTab() === reviewTab) {
         const out = $('ai-output'); out.querySelector('.ai-empty-state')?.remove();
-        const receipt = document.createElement('p'); receipt.className = 'ai-review-receipt'; receipt.textContent = _t('review.pending');
+        const receipt = document.createElement('p'); receipt.className = 'ai-review-receipt'; receipt.dataset.tabId = String(reviewTab.id); receipt.textContent = _t('review.pending');
         receipt.dataset.reviewDocumentId = reviewStamp.document_id; out.appendChild(receipt);
         showToast(_t('review.pending'));
       }
@@ -2698,6 +2737,8 @@ function openAiModal(id, trigger) {
   if (modal) modal.classList.remove('hidden');
   const target = modal ? modal.querySelector('input, button, select, textarea') : null;
   if (target) setTimeout(() => target.focus(), 0);
+  // The command palette and reading popover can enter settings directly.
+  if (id === 'ai-settings-modal' && !state.ai.config) return loadAiOnDemand();
 }
 
 function closeAiModal(id) {

@@ -334,18 +334,23 @@ function initPluginTabsOnce() {
   const container = $('plugin-category-tabs');
   if (!container) return;
   pluginTabsInitialized = true;
-  $('plugin-search')?.addEventListener('input', () => renderPluginCards(lastPluginsCache));
+  const resetList = () => {
+    const list = $('plugin-box')?.querySelector('.plugin-results');
+    if (list) list.scrollTop = 0;
+    renderPluginCards(lastPluginsCache);
+  };
+  $('plugin-search')?.addEventListener('input', resetList);
   $('plugin-installed-filter')?.addEventListener('click', () => {
     pluginInstalledOnly = !pluginInstalledOnly;
     $('plugin-installed-filter').setAttribute('aria-pressed', String(pluginInstalledOnly));
-    renderPluginCards(lastPluginsCache);
+    resetList();
   });
-  $('plugin-refresh')?.addEventListener('click', refreshPluginList);
+  $('plugin-refresh')?.addEventListener('click', () => { refreshPluginList(); window.refreshOfflineCapabilityPack?.(); });
   container.addEventListener('keydown', e => {
-    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
     const tabs = [...container.querySelectorAll('.plugin-tab-pill')], index = tabs.indexOf(document.activeElement);
     const rtl = getComputedStyle(container).direction === 'rtl';
-    const step = (e.key === 'ArrowLeft' ? -1 : 1) * (rtl ? -1 : 1);
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : (e.key === 'ArrowLeft' ? -1 : 1) * (rtl ? -1 : 1);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
     e.preventDefault(); tabs[next].click(); tabs[next].focus();
   });
@@ -356,7 +361,7 @@ function initPluginTabsOnce() {
     btn.classList.add('active');
     currentPluginCategory = btn.dataset.category || 'all';
     container.querySelectorAll('.plugin-tab-pill').forEach(t => { t.setAttribute('aria-selected', String(t === btn)); t.tabIndex = t === btn ? 0 : -1; });
-    renderPluginCards(lastPluginsCache);
+    resetList();
   });
   container.querySelectorAll('.plugin-tab-pill').forEach(t => {
     t.setAttribute('role', 'tab');
@@ -476,7 +481,6 @@ function renderPluginCards(plugins) {
   const query = ($('plugin-search')?.value || '').trim().toLocaleLowerCase();
   const all = Object.values(plugins);
   const builtin = p => Boolean(p.native?.builtin && !p.native?.installable);
-  if ($('plugin-summary')) $('plugin-summary').textContent = _t('plugin.summary', { total: all.length, installed: all.filter(p => p.installed || builtin(p)).length, active: all.filter(p => p.enabled || builtin(p)).length });
 
   for (const [id, p] of Object.entries(plugins)) {
     if (!matchesPluginCategory(p, currentPluginCategory)) {
@@ -510,6 +514,7 @@ function renderPluginCards(plugins) {
     ` : '';
 
     const iconSvg = getPluginIconSvg(id, p.category, p.capability);
+    card.dataset.category = p.category;
 
     let footLeft = '';
     let footRight = '';
@@ -569,12 +574,7 @@ function renderPluginCards(plugins) {
       footRight = '';
     } else {
       const hasErr = Boolean(p.install_error_code);
-      footLeft = `
-        <div class="plugin-status-dot-indicator ${hasErr ? 'is-error' : ''}">
-          <span class="plugin-dot-pip ${hasErr ? 'error' : ''}"></span>
-          <span>${hasErr ? _t('plugin.installFailed') : _t('plugin.notInstalled')}</span>
-        </div>
-      `;
+      footLeft = hasErr ? `<span class="plugin-status-dot-indicator is-error">${escapeHtml(_t('plugin.installFailed'))}</span>` : '';
       footRight = `<button class="plugin-action-get-btn ${hasErr ? 'is-retry' : ''}" data-action="install">${hasErr ? _t('plugin.retry') : _t('plugin.install')}</button>`;
       if (hasErr) progressHtml = pluginErrorMarkup(p);
     }
@@ -585,9 +585,11 @@ function renderPluginCards(plugins) {
         <div class="plugin-card-meta-wrap">
           <div class="plugin-title-row">
             <h4 class="plugin-card-title">${escapeHtml(title)}</h4>
-            ${capBadge}
+
           </div>
-          ${metaParts.length ? `<div class="plugin-card-submeta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}
+          <details class="plugin-meta"><summary>${escapeHtml(sizeStr || capName || category)}</summary>
+            ${capBadge}<div class="plugin-card-submeta">${escapeHtml(metaParts.join(' · '))}</div>
+          </details>
           <p class="plugin-card-desc">${escapeHtml(desc)}</p>
           ${progressHtml}
         </div>
@@ -623,7 +625,7 @@ function renderPluginCards(plugins) {
 
     grid.appendChild(card);
   }
-  setPluginListStatus(grid.children.length ? '' : _t(query || pluginInstalledOnly ? 'plugin.noMatches' : 'plugin.emptyList'));
+  syncPluginResults();
   if ($('plugin-refresh')) $('plugin-refresh').disabled = pluginTogglePending;
   grid.scrollTop = scrollTop;
   if (focusId && focusAction) {
@@ -741,3 +743,31 @@ async function startPluginUninstall(id, name) {
   }
 }
 
+
+// Engine packs and extensions share search, categories and the installed filter.
+// Keep the actual buttons in place while a cancellable install owns them.
+function syncPluginResults() {
+  const grid = $('plugin-cards-grid'), packs = $('plugin-capability-pack');
+  if (!grid || !packs) return;
+  const query = ($('plugin-search')?.value || '').trim().toLocaleLowerCase();
+  let found = grid.children.length;
+  const rows = Array.from(packs.querySelectorAll('[data-pack-id]'));
+  for (const item of rows) {
+    const {packId, category, installed} = item.dataset;
+    item.hidden = !item.querySelector('.plugin-capability-operation') && (
+      (pluginInstalledOnly && installed !== 'true') ||
+      (currentPluginCategory !== 'all' && category !== currentPluginCategory) ||
+      (query && ![packId, category, item.textContent].join(' ').toLocaleLowerCase().includes(query)));
+    if (!item.hidden) found++;
+  }
+  if (!$('plugin-list-status')?.querySelector('button')) {
+    setPluginListStatus(found ? '' : _t(query || pluginInstalledOnly ? 'plugin.noMatches' : 'plugin.emptyList'));
+  }
+  const all = Object.values(lastPluginsCache || {});
+  const builtin = p => p.native?.builtin && !p.native?.installable;
+  const managed = rows.filter(item => item.dataset.installed === 'true').length;
+  if ($('plugin-summary')) $('plugin-summary').textContent = _t('plugin.summary', {
+    total: all.length + rows.length, installed: managed + all.filter(p => p.installed || builtin(p)).length,
+    active: managed + all.filter(p => p.enabled || builtin(p)).length
+  });
+}

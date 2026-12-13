@@ -800,6 +800,14 @@ window.ReadMDIcon = (() => {
   for (const control of document.querySelectorAll('button.command-icon[data-ui-icon]')) {
     control.innerHTML = window.ReadMDIcon(control.dataset.uiIcon);
   }
+  for (const input of document.querySelectorAll('.tool-search')) {
+    input.insertAdjacentHTML('afterbegin', window.ReadMDIcon('search'));
+  }
+  const categoryIcons = {all:'puzzle',ocr:'scan',document:'paper',audio:'audio',web:'globe',tools:'wrench'};
+  for (const tab of document.querySelectorAll('#plugin-category-tabs [data-category]')) {
+    tab.insertAdjacentHTML('afterbegin',window.ReadMDIcon(categoryIcons[tab.dataset.category]));
+  }
+  document.getElementById('ai-tpl-btn')?.insertAdjacentHTML('afterbegin',window.ReadMDIcon('book'));
   const symbols = new Map(Object.entries({
     'ai-settings': 'gear', 'ai-history': 'clock', 'pet-settings': 'paw', history: 'clock',
     'document-history': 'history', img: 'image', formula: 'sigma', tpl: 'book',
@@ -1954,6 +1962,12 @@ function startModules() {
   pollModules();
 }
 
+// Installation and removal can happen after the initial module poll has stopped.
+// Re-read the backend so an independently configured local engine also survives removal.
+for (const event of ['readmd:capability-installed', 'readmd:capability-removed']) {
+  window.addEventListener(event, e => { if (e.detail?.id === 'paddleocr') void pollModules(); });
+}
+
 async function pollModules() {
   try {
     const r = await apiFetch('/api/modules');
@@ -2075,6 +2089,7 @@ async function ensureModule(name, timeoutMs) {
     return translated(entry.labelKey) || entry.name || translated('capability.' + entry.id + '.name') || entry.id;
   }
   function description(entry) {
+    if (entry.id === 'paddleocr') return ['editor.text','editor.table','academic.equation'].map(key => t(key)).join(' · ') + ' · PDF';
     return translated(entry.descriptionKey) || entry.description || '';
   }
   async function request(body) {
@@ -2114,7 +2129,7 @@ async function ensureModule(name, timeoutMs) {
   async function upload(file,id='',hooks={}){
     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>2*1024*1024*1024)throw Error('capability_pack_invalid');
     const prefix=new Uint8Array(await file.slice(0,12).arrayBuffer()),stream=prefix.length===12&&new TextDecoder().decode(prefix.slice(0,8))==='RMDPKG2\n';
-    if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
+    if(stream){const length=new DataView(prefix.buffer).getUint32(8,true);if(!length||length>8*1024*1024||length+12>file.size)throw Error('capability_pack_invalid');let manifest;try{manifest=JSON.parse(await file.slice(12,12+length).text());}catch(_){throw Error('capability_pack_invalid');}if(manifest.schema!==2||!['pdfium','typst','ocr','paddleocr','fonts','latex','node','whisper','media-ffmpeg'].includes(manifest.id)||(id&&manifest.id!==id))throw Error('capability_pack_invalid');id=manifest.id;}
     // Old generic JSON imports retain their existing contract; feature-entry
     // imports know their engine ID and use bounded chunks for either format.
     if(!id){if(file.size>128*1024*1024)throw Error('capability_pack_invalid');
@@ -5390,8 +5405,23 @@ const fixLabels = new WeakMap();
 
 function fixLabel(element, text) {
   if (!element) return;
-  fixLabels.set(element, text);
-  element.textContent = text();
+  const render = () => {
+    const label = text();
+    element.textContent = label;
+    if (element.tagName !== 'LI') return;
+    const split = label.indexOf(' · ');
+    if (split > 0 && !element.classList.contains('empty')) {
+      const line = document.createElement('span');
+      line.className = 'fix-line'; line.textContent = label.slice(0, split);
+      const message = document.createElement('span');
+      message.textContent = label.slice(split + 3);
+      element.replaceChildren(line, message);
+    } else if (element.classList.contains('empty') && window.ReadMDIcon) {
+      element.insertAdjacentHTML('afterbegin', window.ReadMDIcon('check'));
+    }
+  };
+  fixLabels.set(element, render);
+  render();
 }
 
 function describeReaderFix(fix) {
@@ -5411,7 +5441,7 @@ function localizeFixReport() {
   if ($('fix-modal')?.classList.contains('hidden')) return;
   for (const element of [$('fix-count'), ...($('fix-list')?.children || [])]) {
     const text = element && fixLabels.get(element);
-    if (text) element.textContent = text();
+    if (text) text();
   }
 }
 
@@ -5458,6 +5488,9 @@ async function inspectCurrentDocument(generation) {
       fixLabel(status, () => i18n.t('inspection.changed')); return;
     }
     if (!response.ok || !result.ok) throw new Error('inspection_failed');
+    status.hidden = !result.diagnostics.length && !result.truncated;
+    const clean = list?.querySelector?.('.empty');
+    if (clean) clean.hidden = !status.hidden;
     fixLabel(status, () => i18n.t('inspection.summary', { count: result.diagnostics.length }));
     for (const issue of result.diagnostics) {
       const row = document.createElement('li');
@@ -5559,7 +5592,7 @@ async function runSaveDocumentFix() {
     if (!stamp || !ownsDocumentFix(owner) || Boolean(state.editing) !== editing) throw documentFixFailure('review_stale_generation');
     if (editing) {
       // saveAs captures the actual editor/Review draft, resources and target.
-      // It preserves pending decisions; a save is not an accept operation.
+      // Only a verified write accepts the applied AI changes in this snapshot.
       $('fix-modal')?.classList.add('hidden');
       if (window.ReadMDReview.snapshot(owner.tab)?.changes?.some(change => change.decision === 'pending')) showToast(documentFixText('fixes.savePending', 'review.pending'));
       return await saveAs();
@@ -16510,7 +16543,7 @@ window.ReadMDReview = (() => {
     if (expected != null && lf(expected) !== rec?.local) return false;
     if (!rec?.snapshot || rec.unsupported) return null;
     rec.saving = true; refresh(rec);
-    return cas(rec);
+    return { ...cas(rec), accept_saved_ai: true };
   }
   function saveStageEdits(before, stages, finalContent) {
     // Compose a piece table, retaining original source spans. Inserted text is
@@ -16684,7 +16717,7 @@ window.ReadMDReview = (() => {
   }
   function projectedChanges(rec) {
     if (!rec?.snapshot) return [];
-    return rec.snapshot.changes.filter(change => change.decision !== 'withdrawn').map(change => {
+    return rec.snapshot.changes.filter(change => change.decision !== 'withdrawn' && !(change.decision === 'accepted' && change.saved)).map(change => {
       let from = change.from, to = change.to, canCompare = change.decision === 'conflict' || Boolean(change.taken_over);
       let conflict = canCompare && change.decision !== 'accepted';
       for (const pending of rec.queue) {
@@ -16714,7 +16747,11 @@ window.ReadMDReview = (() => {
     const summary = document.createElement('summary'); summary.title = contextLabel; summary.setAttribute('aria-label', contextLabel); summary.textContent = '⋯'; more.appendChild(summary);
     const menu = document.createElement('span'); menu.className = 'review-context-menu';
     for (const [key, action] of [['review.previous', 'previous'], ['review.next', 'next'], ['review.acceptAll', 'accept-all'], ['review.withdrawAll', 'withdraw-all']]) {
-      const el = document.createElement('button'); el.type = 'button'; el.textContent = t(key); el.dataset.reviewAction = action; menu.appendChild(el);
+      const el = document.createElement('button'); el.type = 'button'; el.textContent = t(key); el.dataset.reviewAction = action;
+      if (window.ReadMDIcon) el.insertAdjacentHTML('afterbegin', window.ReadMDIcon({
+        previous: 'arrow', next: 'arrow', 'accept-all': 'check', 'withdraw-all': 'refresh'
+      }[action]));
+      menu.appendChild(el);
     }
     let keepCurrent;
     if (change.conflict) {
@@ -16761,6 +16798,11 @@ window.ReadMDReview = (() => {
     const footer = document.getElementById('statusbar'); if (!footer) return;
     let marker = document.getElementById('status-review');
     const changes = rec?.snapshot?.changes || [], pending = changes.filter(change => change.decision === 'pending').length;
+    if (rec?.snapshot && !pending && !changes.some(c => c.decision === 'conflict')) {
+      document.querySelectorAll?.('.ai-review-receipt').forEach(el => {
+        if (el.dataset.tabId === String(rec.tab.id)) el.remove();
+      });
+    }
     const conflict = Boolean(rec?.snapshot?.recovery || changes.some(change => change.decision !== 'accepted' && (change.decision === 'conflict' || change.taken_over)));
     if (!marker && (pending || conflict)) {
       marker = document.createElement('button'); marker.id = 'status-review'; marker.type = 'button'; marker.className = 'status-review';
@@ -23348,7 +23390,11 @@ function initAiComposerUx() {
   if (send && !$('ai-review-edit')) {
     const reviewEdit = document.createElement('button');
     reviewEdit.id = 'ai-review-edit'; reviewEdit.type = 'button'; reviewEdit.className = 'new-chat-btn';
-    reviewEdit.textContent = window.i18n.t('review.aiEdit'); reviewEdit.dataset.i18n = 'review.aiEdit';
+    reviewEdit.title = window.i18n.t('review.aiEdit');
+    reviewEdit.setAttribute('aria-label', reviewEdit.title);
+    reviewEdit.dataset.i18nTitle = reviewEdit.dataset.i18nAria = 'review.aiEdit';
+    if (window.ReadMDIcon) reviewEdit.innerHTML = window.ReadMDIcon('edit');
+    else reviewEdit.textContent = reviewEdit.title;
     reviewEdit.addEventListener('click', () => runAi('modify'));
     send.before(reviewEdit);
   }
@@ -23400,7 +23446,13 @@ function initAiComposerUx() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAiComposerUx); else initAiComposerUx();
 
-async function loadAiOnDemand() {
+let aiConfigLoading = null;
+function loadAiOnDemand() {
+  if (!aiConfigLoading) aiConfigLoading = initializeAiConnection().finally(() => { aiConfigLoading = null; });
+  return aiConfigLoading;
+}
+
+async function initializeAiConnection() {
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   setAiConnectionState('loading', _t('ai.statusReading') || '');
   try { await apiFetch('/api/modules/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'ai' }) }); } catch (e) { /* old servers use the normal poll path */ }
@@ -23489,6 +23541,11 @@ function getLocalizedSkillName(t) {
     const directSkill = _t('skill.' + t.id + '.name');
     if (directSkill && directSkill !== 'skill.' + t.id + '.name') return directSkill;
   }
+  if (t.builtin && t.name?.startsWith('readmd-')) {
+    const label = { 'readmd-export-style': 'export.stylePreset', 'readmd-localization': 'reading.translate', 'readmd-humanizer': 'ai.polish' }[t.name];
+    if (label) return _t(label);
+    return t.name.slice(7).split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  }
   return t.name || t.id || '';
 }
 
@@ -23536,7 +23593,7 @@ function fillAiTemplates() {
     items.forEach(t => {
       const o = document.createElement('option');
       o.value = t.id;
-      o.textContent = (t.builtin ? '◆ ' : '◇ ') + getLocalizedSkillName(t);
+      o.textContent = getLocalizedSkillName(t);
       optgroup.appendChild(o);
     });
     sel.appendChild(optgroup);
@@ -23565,10 +23622,19 @@ function onAiTemplateChange() {
 
 function openTplModal() {
   $('tpl-modal').classList.remove('hidden');
-  if (!state.ai.templates.length) loadAiPrompts();
+  if (!state.ai.templates.length) {
+    loadAiPrompts().then(() => {
+      if (!$('tpl-modal').classList.contains('hidden') && !$('tpl-id').value && !$('tpl-name').value) refreshTplSelection();
+    });
+  } else refreshTplSelection();
+}
+
+function refreshTplSelection() {
   renderTplList();
-  const cur = state.ai.templateId || (state.ai.templates[0] && state.ai.templates[0].id) || null;
-  selectTpl(cur);
+  const items = Array.from($('tpl-list').querySelectorAll('[role="option"]'));
+  const current = items.find(item => item.dataset.id === state.ai.templateId) || items[0];
+  selectTpl(current?.dataset.id || null);
+  current?.scrollIntoView?.({ block: 'nearest' });
 }
 
 function renderTplList() {
@@ -23615,11 +23681,15 @@ function renderTplList() {
       const li = document.createElement('li');
       const disabled = !t.builtin && t.metadata && t.metadata.enabled === false;
       const displayName = getLocalizedSkillName(t);
-      li.textContent = (t.builtin ? '◆ ' : '◇ ') + displayName + (disabled ? ' ⏸' : '');
+      const caption = document.createElement('span');
+      caption.textContent = displayName;
+      if (window.ReadMDIcon) li.innerHTML = window.ReadMDIcon(disabled ? 'eyeOff' : t.builtin ? 'book' : 'file');
+      li.appendChild(caption);
+      li.classList.toggle('active', $('tpl-id')?.value === t.id);
       li.dataset.id = t.id;
       li.setAttribute('role', 'option');
       li.tabIndex = 0;
-      li.setAttribute('aria-selected', 'false');
+      li.setAttribute('aria-selected', String($('tpl-id')?.value === t.id));
       li.title = displayName
         + (t.user ? (' · ' + (_t('ai.hasUserTpl') || '')) : '')
         + (disabled ? (' · ' + (_t('tpl.disable') || '')) : '');
@@ -23682,8 +23752,8 @@ function renderSkillOverview(t) {
   }
   const facts = document.createElement('div');
   facts.className = 'tpl-skill-facts';
-  const scopeLabel = t.builtin ? _t('ai.officialPresets') : _t('ai.customConnections');
-  appendSkillFact(facts, scopeLabel, '◫ ');
+  const scopeLabel = t.builtin ? _t('ai.officialPresets') : _t('ai.tplCategory.custom');
+  appendSkillFact(facts, scopeLabel);
   if (!t.builtin) {
     const disabled = !!(t.metadata && t.metadata.enabled === false);
     appendSkillFact(facts, disabled ? (_t('tpl.disable') || '') : (_t('tpl.enable') || ''), '● ');
@@ -24409,13 +24479,15 @@ function renderAiSessionSelect() {
   }
   const list = $('ai-history-list');
   if (!list) return;
+  if ($('ai-history-clear')) $('ai-history-clear').disabled = !state.ai.sessions?.length;
   const q = ($('ai-history-search') && $('ai-history-search').value || '').trim().toLowerCase();
   list.innerHTML = '';
   const rows = (state.ai.sessions || []).filter(s => !q || (s.title || '').toLowerCase().includes(q));
   if (!rows.length) {
     const empty = document.createElement('div');
     empty.className = 'ai-history-empty';
-    empty.textContent = _t('ai.historyEmpty') || '';
+    empty.textContent = _t(q ? 'ux.noResults' : 'ai.historyEmpty') || '';
+    if (window.ReadMDIcon) empty.insertAdjacentHTML('afterbegin', window.ReadMDIcon(q ? 'search' : 'clock'));
     list.appendChild(empty);
     return;
   }
@@ -24426,9 +24498,17 @@ function renderAiSessionSelect() {
     load.querySelector('strong').textContent = s.title || (_t('ai.untitledSession') || '');
     load.querySelector('small').textContent = fmtTime(s.updated) + ' · ' + (s.msgCount || 0) + ' ' + (_t('ai.msgCountUnit') || '');
     load.addEventListener('click', async () => { await onAiSessionChange(s.id); closeAiModal('ai-history-modal'); });
-    const rename = document.createElement('button'); rename.className = 'tb-btn'; rename.textContent = _t('tabs.rename') || ''; rename.title = _t('ai.renameSession') || '';
+    const rename = document.createElement('button');
+    rename.className = 'tb-btn icon'; rename.title = _t('ai.renameSession');
+    rename.setAttribute('aria-label', rename.title);
+    if (window.ReadMDIcon) rename.innerHTML = window.ReadMDIcon('pen');
+    else rename.textContent = rename.title;
     rename.addEventListener('click', () => renameAiSession(s));
-    const del = document.createElement('button'); del.className = 'tb-btn'; del.textContent = _t('tpl.delete') || ''; del.title = _t('ai.deleteSession') || '';
+    const del = document.createElement('button');
+    del.className = 'tb-btn icon'; del.title = _t('ai.deleteSession');
+    del.setAttribute('aria-label', del.title);
+    if (window.ReadMDIcon) del.innerHTML = window.ReadMDIcon('trash');
+    else del.textContent = del.title;
     del.addEventListener('click', async () => {
       if (!await confirmAction({
         title: _t('ai.deleteSession'),
@@ -25344,6 +25424,7 @@ function updateAiRawButtons() {
 }
 
 async function loadAiModels() {
+  if (aiConfigLoading) await aiConfigLoading;
   const _t = (k, p) => window.i18n ? window.i18n.t(k, p) : k;
   const baseUrl = $('ai-base-url').value.trim();
   const key = $('ai-key').value.trim();
@@ -25551,7 +25632,7 @@ async function runAiRequest(action, preparationOwner) {
         ranges: isSelection ? [{ from: targetInfo.from, to: targetInfo.to }] : undefined }, reviewStamp, reviewTab);
       if (getActiveTab() === reviewTab) {
         const out = $('ai-output'); out.querySelector('.ai-empty-state')?.remove();
-        const receipt = document.createElement('p'); receipt.className = 'ai-review-receipt'; receipt.textContent = _t('review.pending');
+        const receipt = document.createElement('p'); receipt.className = 'ai-review-receipt'; receipt.dataset.tabId = String(reviewTab.id); receipt.textContent = _t('review.pending');
         receipt.dataset.reviewDocumentId = reviewStamp.document_id; out.appendChild(receipt);
         showToast(_t('review.pending'));
       }
@@ -25862,6 +25943,8 @@ function openAiModal(id, trigger) {
   if (modal) modal.classList.remove('hidden');
   const target = modal ? modal.querySelector('input, button, select, textarea') : null;
   if (target) setTimeout(() => target.focus(), 0);
+  // The command palette and reading popover can enter settings directly.
+  if (id === 'ai-settings-modal' && !state.ai.config) return loadAiOnDemand();
 }
 
 function closeAiModal(id) {
@@ -27907,18 +27990,23 @@ function initPluginTabsOnce() {
   const container = $('plugin-category-tabs');
   if (!container) return;
   pluginTabsInitialized = true;
-  $('plugin-search')?.addEventListener('input', () => renderPluginCards(lastPluginsCache));
+  const resetList = () => {
+    const list = $('plugin-box')?.querySelector('.plugin-results');
+    if (list) list.scrollTop = 0;
+    renderPluginCards(lastPluginsCache);
+  };
+  $('plugin-search')?.addEventListener('input', resetList);
   $('plugin-installed-filter')?.addEventListener('click', () => {
     pluginInstalledOnly = !pluginInstalledOnly;
     $('plugin-installed-filter').setAttribute('aria-pressed', String(pluginInstalledOnly));
-    renderPluginCards(lastPluginsCache);
+    resetList();
   });
-  $('plugin-refresh')?.addEventListener('click', refreshPluginList);
+  $('plugin-refresh')?.addEventListener('click', () => { refreshPluginList(); window.refreshOfflineCapabilityPack?.(); });
   container.addEventListener('keydown', e => {
-    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
     const tabs = [...container.querySelectorAll('.plugin-tab-pill')], index = tabs.indexOf(document.activeElement);
     const rtl = getComputedStyle(container).direction === 'rtl';
-    const step = (e.key === 'ArrowLeft' ? -1 : 1) * (rtl ? -1 : 1);
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : (e.key === 'ArrowLeft' ? -1 : 1) * (rtl ? -1 : 1);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
     e.preventDefault(); tabs[next].click(); tabs[next].focus();
   });
@@ -27929,7 +28017,7 @@ function initPluginTabsOnce() {
     btn.classList.add('active');
     currentPluginCategory = btn.dataset.category || 'all';
     container.querySelectorAll('.plugin-tab-pill').forEach(t => { t.setAttribute('aria-selected', String(t === btn)); t.tabIndex = t === btn ? 0 : -1; });
-    renderPluginCards(lastPluginsCache);
+    resetList();
   });
   container.querySelectorAll('.plugin-tab-pill').forEach(t => {
     t.setAttribute('role', 'tab');
@@ -28049,7 +28137,6 @@ function renderPluginCards(plugins) {
   const query = ($('plugin-search')?.value || '').trim().toLocaleLowerCase();
   const all = Object.values(plugins);
   const builtin = p => Boolean(p.native?.builtin && !p.native?.installable);
-  if ($('plugin-summary')) $('plugin-summary').textContent = _t('plugin.summary', { total: all.length, installed: all.filter(p => p.installed || builtin(p)).length, active: all.filter(p => p.enabled || builtin(p)).length });
 
   for (const [id, p] of Object.entries(plugins)) {
     if (!matchesPluginCategory(p, currentPluginCategory)) {
@@ -28083,6 +28170,7 @@ function renderPluginCards(plugins) {
     ` : '';
 
     const iconSvg = getPluginIconSvg(id, p.category, p.capability);
+    card.dataset.category = p.category;
 
     let footLeft = '';
     let footRight = '';
@@ -28142,12 +28230,7 @@ function renderPluginCards(plugins) {
       footRight = '';
     } else {
       const hasErr = Boolean(p.install_error_code);
-      footLeft = `
-        <div class="plugin-status-dot-indicator ${hasErr ? 'is-error' : ''}">
-          <span class="plugin-dot-pip ${hasErr ? 'error' : ''}"></span>
-          <span>${hasErr ? _t('plugin.installFailed') : _t('plugin.notInstalled')}</span>
-        </div>
-      `;
+      footLeft = hasErr ? `<span class="plugin-status-dot-indicator is-error">${escapeHtml(_t('plugin.installFailed'))}</span>` : '';
       footRight = `<button class="plugin-action-get-btn ${hasErr ? 'is-retry' : ''}" data-action="install">${hasErr ? _t('plugin.retry') : _t('plugin.install')}</button>`;
       if (hasErr) progressHtml = pluginErrorMarkup(p);
     }
@@ -28158,9 +28241,11 @@ function renderPluginCards(plugins) {
         <div class="plugin-card-meta-wrap">
           <div class="plugin-title-row">
             <h4 class="plugin-card-title">${escapeHtml(title)}</h4>
-            ${capBadge}
+
           </div>
-          ${metaParts.length ? `<div class="plugin-card-submeta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}
+          <details class="plugin-meta"><summary>${escapeHtml(sizeStr || capName || category)}</summary>
+            ${capBadge}<div class="plugin-card-submeta">${escapeHtml(metaParts.join(' · '))}</div>
+          </details>
           <p class="plugin-card-desc">${escapeHtml(desc)}</p>
           ${progressHtml}
         </div>
@@ -28196,7 +28281,7 @@ function renderPluginCards(plugins) {
 
     grid.appendChild(card);
   }
-  setPluginListStatus(grid.children.length ? '' : _t(query || pluginInstalledOnly ? 'plugin.noMatches' : 'plugin.emptyList'));
+  syncPluginResults();
   if ($('plugin-refresh')) $('plugin-refresh').disabled = pluginTogglePending;
   grid.scrollTop = scrollTop;
   if (focusId && focusAction) {
@@ -28314,6 +28399,34 @@ async function startPluginUninstall(id, name) {
   }
 }
 
+
+// Engine packs and extensions share search, categories and the installed filter.
+// Keep the actual buttons in place while a cancellable install owns them.
+function syncPluginResults() {
+  const grid = $('plugin-cards-grid'), packs = $('plugin-capability-pack');
+  if (!grid || !packs) return;
+  const query = ($('plugin-search')?.value || '').trim().toLocaleLowerCase();
+  let found = grid.children.length;
+  const rows = Array.from(packs.querySelectorAll('[data-pack-id]'));
+  for (const item of rows) {
+    const {packId, category, installed} = item.dataset;
+    item.hidden = !item.querySelector('.plugin-capability-operation') && (
+      (pluginInstalledOnly && installed !== 'true') ||
+      (currentPluginCategory !== 'all' && category !== currentPluginCategory) ||
+      (query && ![packId, category, item.textContent].join(' ').toLocaleLowerCase().includes(query)));
+    if (!item.hidden) found++;
+  }
+  if (!$('plugin-list-status')?.querySelector('button')) {
+    setPluginListStatus(found ? '' : _t(query || pluginInstalledOnly ? 'plugin.noMatches' : 'plugin.emptyList'));
+  }
+  const all = Object.values(lastPluginsCache || {});
+  const builtin = p => p.native?.builtin && !p.native?.installable;
+  const managed = rows.filter(item => item.dataset.installed === 'true').length;
+  if ($('plugin-summary')) $('plugin-summary').textContent = _t('plugin.summary', {
+    total: all.length + rows.length, installed: managed + all.filter(p => p.installed || builtin(p)).length,
+    active: managed + all.filter(p => p.enabled || builtin(p)).length
+  });
+}
 
 ;
 'use strict';
@@ -35506,6 +35619,7 @@ function exportPaperSize(page) {
       // A queued refresh joins this one after the real operation has settled.
       // Never probe while uninstall owns the capability's exclusive lease.
       await(operation.refresh||window.refreshOfflineCapabilityPack());
+      if(typeof pollModules==='function')void pollModules();
     }
   }
   window.refreshOfflineCapabilityPack=()=>{
@@ -35526,7 +35640,28 @@ function exportPaperSize(page) {
     for(let i=0;i<results.length;i++){
       const result=results[i],item=document.createElement('div');item.className='plugin-capability-item';row.append(item);
       if(result.status!=='fulfilled'){item.textContent=t('error.'+result.reason.message);continue;}
-      const data=result.value,entry=entries[i],engine=window.ReadMDCapabilities.label(entry),name=document.createElement('details');name.className='plugin-capability-details';const summary=document.createElement('summary'),title=document.createElement('strong');title.textContent=engine+' · '+t(data.busy?'error.'+(data.busy_code||'capability_install_busy'):data.installed?'plugin.installed':'plugin.notInstalled');summary.append(title);const purpose=document.createElement('p');purpose.textContent=window.ReadMDCapabilities.description(entry);purpose.hidden=!purpose.textContent;const sizes=document.createElement('p'),installed=window.ReadMDCapabilities.size(entry.installedBytes);sizes.textContent=entry.delivery==='bundled'?t('capability.core.name')+' · '+installed:t('capability.sizes',{download:window.ReadMDCapabilities.size(entry.downloadBytes),installed});name.append(summary,purpose,sizes);item.append(name);
+      const data=result.value,entry=entries[i],engine=window.ReadMDCapabilities.label(entry);
+      const category=({paddleocr:'ocr',ocr:'ocr',whisper:'audio','media-ffmpeg':'audio',node:'tools'})[data.id]||'document';
+      item.dataset.packId=data.id;
+      item.dataset.category=category;
+      item.dataset.installed=String(Boolean(data.installed));
+      if(window.ReadMDIcon) {
+        const icon=document.createElement('span');
+        icon.className='plugin-app-icon';
+        icon.innerHTML=window.ReadMDIcon(({ocr:'scan',audio:'audio',tools:'code',document:'paper'})[category]);
+        item.append(icon);
+      }
+      const name=document.createElement('details');name.className='plugin-capability-details';
+      const summary=document.createElement('summary'),title=document.createElement('strong'),badge=document.createElement('span');
+      title.textContent=engine;
+      badge.textContent=t(data.busy?'error.'+(data.busy_code||'capability_install_busy'):data.installed?'plugin.installed':'plugin.notInstalled');
+      const size=window.ReadMDCapabilities.size(entry.downloadBytes);
+      if(!data.installed && !data.busy && entry.delivery!=='bundled')badge.textContent=size;
+      summary.append(title,badge);
+      const purpose=document.createElement('p');purpose.textContent=window.ReadMDCapabilities.description(entry);purpose.hidden=!purpose.textContent;
+      const sizes=document.createElement('p'),installed=window.ReadMDCapabilities.size(entry.installedBytes);
+      sizes.textContent=entry.delivery==='bundled'?t('capability.core.name')+' · '+installed:t('capability.sizes',{download:size,installed});
+      name.append(summary,purpose,sizes);item.append(name);
       if(!data.installed){const install=document.createElement('button');install.type='button';install.className='tb-btn';install.dataset.capabilityAction='install';install.dataset.capabilityBusy=String(!!data.busy);install.textContent=t('plugin.install');install.id='plugin-capability-install-'+data.id;install.onclick=async()=>{if(!capabilityActionAllowed(install,data))return;await runCapabilityPanelOperation(()=>window.ReadMDCapabilities.ensure(data.id));};item.append(install);}
       if(data.present){const remove=document.createElement('button');remove.type='button';remove.className='tb-btn';remove.id=data.id==='pdfium'?'plugin-capability-uninstall':'plugin-capability-uninstall-'+data.id;remove.textContent=t('plugin.uninstall');remove.onclick=async()=>{
         if(!capabilityActionAllowed(remove,data))return;
@@ -35547,6 +35682,7 @@ function exportPaperSize(page) {
         catch(error){if(error.message!=='cancelled')showToast(t('error.'+error.message));}
       };remove.dataset.capabilityAction='uninstall';remove.dataset.capabilityBusy=String(!!data.busy);item.append(remove);}
     }
+    window.syncPluginResults?.();
     return true;
     }catch(error){if(generation===capabilityPanelGeneration&&!capabilityPanelOperation){row.textContent=t('error.'+error.message);row.classList.remove('hidden');}return false;}
     })().finally(()=>{if(capabilityPanelRefresh===pending)capabilityPanelRefresh=null;syncCapabilityPanelBusy();});

@@ -13,7 +13,7 @@ fn source(data: &Path, selected: Spec) -> PathBuf {
         .join(selected.version)
 }
 pub(super) fn needed(data: &Path, selected: Spec) -> ApiResult<bool> {
-    if crate::whisper_cpp::is_media_pack(selected.id) {
+    if crate::whisper_cpp::is_media_pack(selected.id) || selected.id == crate::ocr_vl::PACK {
         return Ok(false);
     }
     let parent = root_for(data, selected);
@@ -53,7 +53,7 @@ fn receipt(parent: &Path, lock: &Value, decision: &str) -> ApiResult<()> {
     Ok(())
 }
 pub(super) fn disable(data: &Path, selected: Spec, lock: &Value) -> ApiResult<()> {
-    if crate::whisper_cpp::is_media_pack(selected.id) {
+    if crate::whisper_cpp::is_media_pack(selected.id) || selected.id == crate::ocr_vl::PACK {
         return Ok(());
     }
     // Persist before removal. Failure leaves the resource in place rather than

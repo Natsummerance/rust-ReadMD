@@ -78,13 +78,17 @@ async function run() {
     assert.equal(await page.evaluate(()=>cmView.state.doc.toString()),expected);
     await page.keyboard.press('Control+s');await waitFor(()=>!getActiveTab().isDirty&&!ReadMDReview.busy());
     assert.deepEqual(fs.readFileSync(file),Buffer.concat([Buffer.from([239,187,191]),Buffer.from(expected.replace(/\n/g,'\r\n'))]));
-    record('applied-A-B-manual-C-accept-A-CtrlS',{blocks:2,bom:true,crlf:true,pendingAfterSave:true});
+    record('applied-A-B-manual-C-accept-A-CtrlS',{blocks:2,bom:true,crlf:true,pendingAfterSave:false});
     await page.evaluate(()=>ReadMDSession.flush());await restart();
     assert.equal(await page.evaluate(()=>getActiveTab()?.path),file);
-    assert.equal(await page.locator('#status-review').isVisible(),true);
-    await page.locator('#status-review').click();await waitFor(()=>state.editing&&window.cmView);
+    if(!await page.evaluate(()=>state.editing))await page.locator('#btn-edit').click();
+    await waitFor(()=>state.editing&&window.cmView&&ReadMDReview.snapshot()?.changes.length===2);
+    assert.equal(await page.locator('#status-review').isVisible(),false);
+    assert.equal(await page.locator('.cm-review-block,.review-block-actions').count(),0);
+    assert(await page.evaluate(()=>ReadMDReview.snapshot().changes.every(c=>c.decision==='accepted'&&c.saved)));
     evidence.phase='withdraw-B-after-restart';
-    await page.locator('[data-review-action="withdraw"][data-review-change-id="'+ids[1]+'"]').click({force:true});
+    // Saved controls are dismissed. Explicit history withdrawal still owns the exact block.
+    await page.evaluate(id=>ReadMDReview.resolve([id],'withdraw'),ids[1]);
     const onlyB='# Review study 😀\n\nAI improved paragraph.\n\nRepeated sentence.\n\nC manually edited.\n';
     await waitFor(expected=>cmView.state.doc.toString()===expected,onlyB);
     assert.equal(await page.evaluate(()=>ReadMDReview.snapshot().changes[0].decision),'accepted');
@@ -94,7 +98,7 @@ async function run() {
     // A physical shifted letter has key="Z". Playwright's lower-case literal
     // synthesizes key="z" with Shift and invokes CM's unshifted fallback.
     await page.keyboard.press('Control+Shift+Z');await waitFor(expected=>cmView.state.doc.toString()===expected,onlyB);
-    record('restart-pending-block-withdraw-undo-redo',{acceptedA:true,manualC:true});
+    record('restart-accepted-block-withdraw-undo-redo',{acceptedA:true,manualC:true});
     await page.keyboard.press('Control+s');await waitFor(()=>!getActiveTab().isDirty&&!ReadMDReview.busy());
     const savedState=await page.evaluate(()=>ReadMDReview.snapshot());
     const forbidden=await api('/api/save',{path:file,content:'Untracked overwrite',encoding:'utf-8'});assert.equal(forbidden.status,409);assert.equal(forbidden.data.error_code,'review_save_conflict');
