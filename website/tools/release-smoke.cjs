@@ -5,28 +5,32 @@ const {start}=require('./lib/serve-static.cjs');
 (async()=>{
  const root=path.resolve(__dirname,'../dist');const hosted=await start(root);
  const current=JSON.parse(fs.readFileSync(path.join(root,'version.json'),'utf8'));
- const next={...current,version:'0.0.5',releaseTag:'V0.0.5',updatedAt:'2026-10-08T12:00:00Z'};
+ const version=current.version.replace(/\d+$/,patch=>String(Number(patch)+1));
+ const next={...current,version,releaseTag:'V'+version,updatedAt:'2026-10-08T12:00:00Z'};
  next.assetsBaseUrl=current.assetsBaseUrl.replace(current.releaseTag,next.releaseTag);
  next.checksumUrl=next.assetsBaseUrl+'SHA256SUMS.txt';
  next.assets=current.assets.map(a=>({...a,name:a.name.replace(current.version,next.version),url:a.url.replace(current.releaseTag,next.releaseTag).replace(current.version+'.',next.version+'.')}));
- const browser=await chromium.launch();const results=[];
+ const browser=await chromium.launch({channel:process.env.READMD_SITE_CHANNEL});const results=[];
  try{
-  for(const lang of ['','zh-cn/','zh-tw/','ja/'])for(const scenario of ['blocked','upgrade','incomplete']){
+  for(const lang of ['','zh-cn/','zh-tw/','ja/'])for(const scenario of ['blocked','upgrade','incomplete','stale']){
    const page=await browser.newPage({viewport:{width:1160,height:820}});const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
-   await page.route('https://api.github.com/**',route=>scenario==='blocked'?route.abort():route.fulfill({json:scenario==='incomplete'?{...next,assets:next.assets.slice(1)}:next}));
+   if(scenario==='stale') await page.route('**/version.json',route=>route.fulfill({json:JSON.parse(JSON.stringify(current).replaceAll(current.version,'0.0.1'))}));
+   await page.route('https://api.github.com/**',route=>['stale','blocked'].includes(scenario)?route.abort():route.fulfill({json:scenario==='incomplete'?{...next,assets:next.assets.slice(1)}:next}));
    await page.goto(hosted.url+'/'+lang+'download/');
    await page.waitForFunction(()=>!!window.__readmdReleaseReady);
    await page.evaluate(()=>window.__readmdReleaseReady);
-   const expected=scenario==='upgrade'?'V0.0.5':current.releaseTag;
+   const expected=scenario==='upgrade'?next.releaseTag:current.releaseTag;
    const info=await page.evaluate(()=>({title:document.title,version:document.documentElement.dataset.publishedRelease,
+    filenames:[...document.querySelectorAll('code')].map(el=>el.textContent).filter(text=>/^readmd-mcp-server-.*\.zip$/.test(text)),
     badge:document.querySelector('.latest-version-badge')?.textContent,
     urls:[...document.querySelectorAll('a[href*="/releases/download/"]')].map(a=>a.href),
     overflow:document.documentElement.scrollWidth>innerWidth,
     styles:[...document.styleSheets].some(s=>s.href?.endsWith('/assets/site.css')&&s.cssRules.length>0)}));
-   assert.equal(info.version,expected);assert.ok(info.title.includes(expected),info.title);assert.equal(info.badge,expected);
+   assert.equal(info.version,scenario==='stale'?undefined:expected);assert.ok(info.title.includes(expected),info.title);assert.equal(info.badge,expected);
    assert.equal(info.styles,true);assert.equal(info.overflow,false);assert.equal(errors.length,0,errors.join('\n'));
    const release=scenario==='upgrade'?next:current;
+   assert.deepEqual(new Set(info.filenames),new Set(['readmd-mcp-server-'+release.version+'.zip']));
    assert.deepEqual(new Set(info.urls),new Set(release.assets.map(a=>a.url)));
    await page.locator('[data-mirror="ghfast"]').click();
    await page.waitForFunction(()=>[...document.querySelectorAll('[data-mirror-url]')].filter(a=>a.dataset.mirrorUrl.includes('/releases/download/')).every(a=>a.href.startsWith('https://ghfast.top/')));

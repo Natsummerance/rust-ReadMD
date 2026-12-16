@@ -1,65 +1,65 @@
 {
-  "version": "0.0.7",
-  "releaseTag": "V0.0.7",
+  "version": "0.0.8",
+  "releaseTag": "V0.0.8",
   "repository": "Natsummerance/rust-ReadMD",
-  "updatedAt": "2026-11-19T16:42:50Z",
-  "assetsBaseUrl": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/",
-  "checksumUrl": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/SHA256SUMS.txt",
+  "updatedAt": "2026-12-12T05:38:37Z",
+  "assetsBaseUrl": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/",
+  "checksumUrl": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/SHA256SUMS.txt",
   "assets": [
     {
       "name": "ReadMDSetup-windows-x64.exe",
-      "size": 129848206,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMDSetup-windows-x64.exe"
+      "size": 129898301,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMDSetup-windows-x64.exe"
     },
     {
       "name": "ReadMD-windows-x64.zip",
-      "size": 136641181,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-windows-x64.zip"
+      "size": 136692807,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-windows-x64.zip"
     },
     {
       "name": "ReadMD-macos-arm64.zip",
-      "size": 132557109,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.zip"
+      "size": 132618827,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-macos-arm64.zip"
     },
     {
       "name": "ReadMD-macos-x64.zip",
-      "size": 137487147,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.zip"
+      "size": 137605621,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-macos-x64.zip"
     },
     {
       "name": "ReadMD-macos-arm64.dmg",
-      "size": 150369096,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-arm64.dmg"
+      "size": 150196325,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-macos-arm64.dmg"
     },
     {
       "name": "ReadMD-macos-x64.dmg",
-      "size": 154775334,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-macos-x64.dmg"
+      "size": 157408595,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-macos-x64.dmg"
     },
     {
       "name": "ReadMD-linux-x86_64.tar.gz",
-      "size": 143456818,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.tar.gz"
+      "size": 142399048,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-linux-x86_64.tar.gz"
     },
     {
       "name": "ReadMD-linux-x86_64.deb",
-      "size": 117431596,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/ReadMD-linux-x86_64.deb"
+      "size": 117599626,
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/ReadMD-linux-x86_64.deb"
     },
     {
-      "name": "readmd-vscode-0.0.7.vsix",
+      "name": "readmd-vscode-0.0.8.vsix",
       "size": 14043728,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-vscode-0.0.7.vsix"
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/readmd-vscode-0.0.8.vsix"
     },
     {
-      "name": "readmd-mcp-server-0.0.7.zip",
+      "name": "readmd-mcp-server-0.0.8.zip",
       "size": 7055,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/readmd-mcp-server-0.0.7.zip"
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/readmd-mcp-server-0.0.8.zip"
     },
     {
       "name": "SHA256SUMS.txt",
       "size": 903,
-      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.7/SHA256SUMS.txt"
+      "url": "https://github.com/Natsummerance/rust-ReadMD/releases/download/V0.0.8/SHA256SUMS.txt"
     }
   ]
 }

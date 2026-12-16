@@ -13,7 +13,7 @@ test('repair report inspects the current unsaved draft without changing it', asy
       insert: '# 新标题\n\n[需要检查](#missing)\n\n~~~md\n[代码示例](missing.md)\n~~~\n' } });
     showFixModal();
   });
-  await expect(page.locator('.document-inspection-summary')).toHaveText('文档检查：1 项待检查');
+  await expect(page.locator('.document-inspection-summary')).toHaveText('待检查 1 处');
   await expect(page.locator('.document-inspection-issue')).toHaveCount(1);
   await expect(page.locator('.document-inspection-issue')).toContainText('未找到目标标题');
   expect(await page.evaluate(() => getEditContent())).toContain('[需要检查](#missing)');

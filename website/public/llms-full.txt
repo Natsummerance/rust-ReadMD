@@ -2,14 +2,14 @@
 > ReadMD is a cross-platform, local-first Markdown workspace that reads very large documents, edits with live preview, converts common office formats, and presents the same source file without converting it into slides.
 
 <!-- readmd-current-release:start -->
-## Current stable release: V0.0.7
+## Latest release V0.0.8
 
-Page-first PDF and Office reading, merged-cell tables, review and recovery, and opt-in AI completion. Final fixes cover Windows batch receipts, SSE cancellation under a stalled reader, and pinned Office dependency notices.
+Select text to translate it, ask a follow-up question or attach a Markdown footnote. Download the desktop app for Windows x64, macOS on Apple Silicon or Intel, and Linux x86_64. VS Code and MCP packages are also available.
 
-Downloads: Windows x64, Linux x64 and macOS ARM64/Intel. The published ARM64 ZIP completed normal cold launch and reopening. Mac uses free ad hoc signing without Apple notarization. Independent FFmpeg/Whisper packs are separate from desktop downloads.
+Mac downloads are ad hoc signed and have not been notarized by Apple. Check SHA256SUMS.txt before installing.
 
-- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7
-- https://github.com/Natsummerance/rust-ReadMD/blob/main/docs/reviews/readmd-v007-published-2026-11-19.md
+- https://rust.readmd.asia/download/
+- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.8
 <!-- readmd-current-release:end -->
 
 ## Identity

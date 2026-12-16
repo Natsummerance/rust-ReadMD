@@ -2,16 +2,35 @@ name: Website Cloudflare
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/website-cloudflare.yml"]
+  # Releases published with GITHUB_TOKEN do not emit a second release workflow.
+  workflow_run:
+    workflows: ["Multi-Platform Rust Build and Release"]
+    types: [completed]
+
+permissions:
+  contents: read
 
 concurrency:
-  group: website-cloudflare-${{ github.ref }}
-  cancel-in-progress: true
+  group: website-cloudflare-production
+  cancel-in-progress: false
 
 jobs:
   verify:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.event == 'workflow_dispatch' ||
+         (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch != 'main'))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -20,35 +39,37 @@ jobs:
       - name: Install website dependencies
         working-directory: website
         run: npm ci
+      - name: Resolve and test the complete published download set
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node website/tools/published-release.mjs --refresh
+          node --test website/tools/published-release.test.mjs
       - name: Build verified release
         working-directory: website
-        run: npm run build
-      - name: Validate release contract
-        run: node website/tools/validate-website.mjs --release
+        run: npm run verify:release
       - uses: actions/upload-artifact@v4
         with:
           name: readmd-site-dist
           path: website/dist
+          include-hidden-files: true
           retention-days: 7
 
   deploy:
     needs: verify
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment: production
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-      - name: Install website dependencies
-        working-directory: website
-        run: npm ci
-      - name: Build verified release
-        working-directory: website
-        run: npm run verify:release
+      - uses: actions/download-artifact@v4
+        with:
+          name: readmd-site-dist
+          path: website/dist
       - name: Deploy to Cloudflare Workers
         working-directory: website
         env:

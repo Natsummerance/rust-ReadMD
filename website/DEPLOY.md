@@ -1,4 +1,25 @@
-# Production Deployment
+# Production deployment
+
+[ReadMD](https://rust.readmd.asia/) serves the static assets of the Cloudflare Worker configured in `wrangler.worker.jsonc`. The GitHub Pages workflow publishes a separate copy.
+
+## Updating downloads
+
+The **Website Cloudflare** workflow runs on website pushes to `main`, after successful manual or tagged release builds, and on manual dispatch from `main`. It reads GitHub's latest stable release and checks the exact tag, owner, filenames, upload status and nonzero size of all ten packages and the checksum file. If a file is missing, the previous site remains live. Rerun the workflow after the release is complete.
+
+Deployment uses the verified artifact, including its static HTML, `version.json`, and `_headers`. Only the deployment step receives the Cloudflare token. Keep the repository snapshot current for offline builds. From `website/` run
+
+```sh
+npm ci
+node tools/published-release.mjs --refresh
+node --test tools/*.test.mjs
+npm run verify:release
+node tools/sync-version.mjs --check
+```
+
+After deployment compare [the live manifest](https://rust.readmd.asia/version.json) with [GitHub Releases](https://github.com/Natsummerance/rust-ReadMD/releases/latest). Check all four localized download pages with the GitHub API blocked. The static links must already point to the complete published set.
+
+<details>
+<summary>Historical setup before the Cloudflare deployment</summary>
 
 ## Production target
 
@@ -64,3 +85,5 @@ Cloudflare rejected four write operations with the current token:
 4. Completing the custom-domain Worker deployment.
 
 No existing DNS record, website, or process was changed. See `showcase/reports/cloudflare_deployment_readiness.json` for exact evidence.
+
+</details>

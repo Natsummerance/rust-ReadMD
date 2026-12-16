@@ -2,14 +2,14 @@
 > ReadMD はクロスプラットフォームでローカル処理を優先する Markdown ワークスペースです。長文を開き、プレビューを見ながら編集し、一般的なオフィス形式を変換し、同じソースファイルをそのまま発表できます。
 
 <!-- readmd-current-release:start -->
-## 現在の安定版：V0.0.7
+## 最新の安定版 V0.0.8
 
-PDF/Office のページ閲覧、結合セル、レビューと復元、任意の AI 補完。最終修正には Windows バッチ処理記録、SSE の受信停滞時のキャンセル、固定 Office 依存パッケージのライセンス通知を含みます。
+選択した文章を翻訳したり、続けて質問したり、考えたことを Markdown の脚注として残したりできます。Windows x64、macOS（Apple シリコン・Intel）、Linux x86_64 用のアプリと、VS Code 拡張機能、MCP 設定パッケージを配布しています。
 
-配布対象は Windows x64、Linux x64、macOS ARM64/Intel。公開 ARM64 ZIP は通常のコールド起動と再起動を確認しました。Mac は無料 ad hoc 署名を使用し、Apple 公証はありません。FFmpeg/Whisper の独立パックはデスクトップ配布物に含みません。
+Mac 版はアドホック署名済みですが、Apple の公証は受けていません。インストール前に SHA256SUMS.txt を確認してください。
 
-- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7
-- https://github.com/Natsummerance/rust-ReadMD/blob/main/docs/reviews/readmd-v007-published-2026-11-19.md
+- https://rust.readmd.asia/ja/download/
+- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.8
 <!-- readmd-current-release:end -->
 
 ## 製品の位置づけ

@@ -42,6 +42,11 @@ export async function syncRelease({ check = false, siteRoot = site, folders = ['
       if (entry.name === 'showcase') continue;
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) await walk(file);
+      else if (/^llms(?:-full)?\.txt$/.test(entry.name)) {
+        const text = await fs.readFile(file, 'utf8');
+        await stage(file, text.replace(/<!-- readmd-current-release:start -->[\s\S]*?<!-- readmd-current-release:end -->/g,
+          block => block.replace(/[vV]\d+\.\d+\.\d+/g, r.releaseTag)));
+      }
       else if (entry.name.endsWith('.html')) await stage(file, updateReleaseHtml(await fs.readFile(file, 'utf8'), r, {
         download: /[\\/]download[\\/]index\.html$/.test(file), historical: /[\\/]release-notes[\\/]/.test(file),
         candidate: /[\\/](?:ai-autocomplete|integrations)[\\/]/.test(file),

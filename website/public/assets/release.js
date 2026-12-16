@@ -4,8 +4,9 @@ function apply(data) {
   const release = publishedRelease(data);
   const candidate = /\/(?:ai-autocomplete|integrations)\//.test(location.pathname);
   const historical = /\/release-notes\//.test(location.pathname);
-  if (applied) {
-    const next = release.version.split('.').map(Number), current = applied.version.split('.').map(Number);
+  const floor = applied?.version || document.documentElement.dataset.staticRelease;
+  if (floor) {
+    const next = release.version.split('.').map(Number), current = floor.split('.').map(Number);
     for (let i = 0; i < 3; i++) {
       if (next[i] < current[i]) return;
       if (next[i] > current[i]) break;
@@ -63,6 +64,16 @@ function apply(data) {
       link.dataset.mirrorUrl = updated; link.href = updated;
     }
   });
+  document.querySelectorAll('[data-current-publication]').forEach(el => {
+    el.dataset.currentPublication = release.version;
+    el.querySelectorAll('[data-current-tag]').forEach(tag => { tag.textContent = release.releaseTag; });
+  });
+  if (/\/download\//.test(location.pathname)) {
+    document.querySelectorAll('code').forEach(el => {
+      if (/^readmd-mcp-server-\d+\.\d+\.\d+\.zip$/.test(el.textContent))
+        el.textContent = `readmd-mcp-server-${release.version}.zip`;
+    });
+  }
   if (!historical) {
     document.querySelectorAll('.latest-version-badge,[data-version-slot]').forEach(el => { if (!insideFeature(el)) el.textContent = release.releaseTag; });
     document.querySelectorAll('[data-pure-version]').forEach(el => { if (!insideFeature(el)) el.textContent = release.version; });

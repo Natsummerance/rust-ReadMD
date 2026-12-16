@@ -53,6 +53,8 @@ test('historical article identity and citations remain independent of current do
   for(const prefix of ['','zh-cn/','zh-tw/','ja/']){
     const source=fs.readFileSync(new URL('../public/'+prefix+'release-notes/index.html',import.meta.url),'utf8');
     const output=updateReleaseHtml(source,publishedRelease(fixture('V0.0.6')),{historical:true});
+    assert.match(output,/data-current-publication="0\.0\.6"/);
+    assert.match(output,/<span data-current-tag>V0\.0\.6<\/span>/);
     assert.match(output,/"artifactSection": "v0\.0\.5"/);
     assert.equal((output.match(new RegExp('class="button-primary[^\"]*" href="/'+prefix+'download/"','g'))||[]).length,2);
   }
@@ -182,6 +184,15 @@ function onlineFixture(copy, { version = '0.0.5', pathname = '/' } = {}) {
   vm.runInNewContext(body+'\nglobalThis.applyRelease = apply;', context, { timeout: 1000 });
   return { apply: context.applyRelease, document, label, heading, widget, listener, unrelated, unversioned, link, metadata };
 }
+
+test('an older first response cannot downgrade verified static downloads', () => {
+  const page = onlineFixture(featureLabels[0], { pathname: '/download/' });
+  page.document.documentElement.dataset.staticRelease = '0.0.4';
+  page.apply(fixture('V0.0.3'));
+  assert.match(page.link.href, /download\/V0\.0\.4\//);
+  page.apply(fixture('V0.0.5'));
+  assert.match(page.link.href, /download\/V0\.0\.5\//);
+});
 
 for (const copy of featureLabels) test('online status update preserves interactive nodes and feature versions: '+copy.lang, () => {
   const page = onlineFixture(copy);

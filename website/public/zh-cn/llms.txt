@@ -2,14 +2,14 @@
 > ReadMD 是本地优先的 Markdown 阅读、编辑、转换和放映工作台。当前正式版与下载包见下载页及 GitHub Releases；VS Code 和 MCP 共用原生 Rust 内核。
 
 <!-- readmd-current-release:start -->
-## 当前正式版：V0.0.7
+## 当前正式版 V0.0.8
 
-PDF／Office 先阅读再提取、合并表格、审阅恢复及可选 AI 补全。正式收尾修复 Windows 批量回执、SSE 接收停滞时取消，并补齐固定版本的 Office 依赖许可通知。
+选中正文就能翻译、追问，或把自己的想法记成 Markdown 脚注。下载页提供 Windows x64、macOS 苹果芯片和 Intel、Linux x86_64 安装包，以及 VS Code 扩展和 MCP 配置包。
 
-下载目标为 Windows x64、Linux x64、macOS ARM64／Intel。正式 ARM64 ZIP 完成正常冷启动与重开。Mac 使用免费 ad hoc 签名，未作 Apple 公证；FFmpeg／Whisper 独立包不含在桌面下载中。
+Mac 版采用临时签名，未经 Apple 公证。安装前请核对 SHA256SUMS.txt。
 
-- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.7
-- https://github.com/Natsummerance/rust-ReadMD/blob/main/docs/reviews/readmd-v007-published-2026-11-19.md
+- https://rust.readmd.asia/zh-cn/download/
+- https://github.com/Natsummerance/rust-ReadMD/releases/tag/V0.0.8
 <!-- readmd-current-release:end -->
 
 ## Docs

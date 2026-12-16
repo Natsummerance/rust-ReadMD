@@ -107,6 +107,17 @@ function protectFeatureLabels(html, release, lang) {
 export function updateReleaseHtml(html, r, { download = false, historical = false, candidate = false } = {}) {
   r = publishedRelease(r);
   const previous = new Set();
+  // A cached version.json must never downgrade newer static download links.
+  if (download || historical || html.includes('data-static-release=')) {
+    const old = /data-static-release="(\d+\.\d+\.\d+)"/.exec(html);
+    if (old) previous.add(old[1]);
+    html = html.replace(/<html\b([^>]*)>/i, (_, attrs) =>
+      '<html' + attrs.replace(/ data-static-release="[^"]*"/g, '') + ' data-static-release="' + r.version + '">');
+  }
+  if (historical) {
+    html = html.replace(/data-current-publication="[^"]*"/g, `data-current-publication="${r.version}"`)
+      .replace(/<span data-current-tag>[^<]*<\/span>/g, `<span data-current-tag>${r.releaseTag}</span>`);
+  }
   // Legacy deployments can have current JSON-LD but stale visible titles/badges.
   for (const label of html.matchAll(/<(?:title\b[^>]*|[a-z]+\b[^>]*(?:data-version-slot|class="latest-version-badge)[^>]*)>([^<]*)</gi))
     for (const tag of label[1].matchAll(/[vV](\d+\.\d+\.\d+)/g)) previous.add(tag[1]);
