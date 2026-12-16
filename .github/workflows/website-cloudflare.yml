@@ -75,3 +75,26 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler deploy --config wrangler.worker.jsonc
+
+  verify-downloads:
+    name: Verify public downloads against the published build
+    needs: deploy
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check release source, localized links, SHA-256 manifest and live file sizes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id }}
+          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: node tools/verify-published-downloads.mjs

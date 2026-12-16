@@ -183,6 +183,31 @@ struct Patch {
     after: Option<Change>,
 }
 
+impl Patch {
+    // A text edit elsewhere may have shifted the anchor without making a
+    // review decision. Never propagate approval across a different proposal,
+    // a withdrawal, or an explicit decision that the user is undoing.
+    fn only_moves_anchor(&self, edits: &[TextEdit]) -> bool {
+        let (Some(before), Some(after)) = (&self.before, &self.after) else {
+            return false;
+        };
+        // A second manual replacement can leave taken_over and the recorded
+        // suggestion unchanged while changing the user's actual text.
+        if before.taken_over {
+            let (mut from, mut to) = (before.from, before.to);
+            if map_geometry(&mut from, &mut to, edits) {
+                return false;
+            }
+        }
+        let mut moved = before.clone();
+        moved.from = after.from;
+        moved.to = after.to;
+        moved.version = after.version;
+        moved.last_event_id = after.last_event_id;
+        moved == *after
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Action {
     event_id: u64,
@@ -1905,6 +1930,16 @@ fn compensate(
                 if current.restore_original.is_some() { restored.restore_original = current.restore_original.clone(); }
             }
             let current = before_changes.iter().find(|change| change.id == restored.id);
+            if restored.origin == "ai" && restored.application == "applied"
+                && matches!(restored.decision.as_str(), "pending" | "conflict")
+                && current.is_some_and(|c| c.decision == "accepted")
+                && patch.only_moves_anchor(&target.edits)
+                && document.checkpoint.changes.iter().any(|c| {
+                    c.id == restored.id && c.decision == "accepted" && c.replacement == restored.replacement
+                })
+            {
+                restored.decision = "accepted".into();
+            }
             (restored.from, restored.to) = match withdrawal::compensated_anchor(document, &target, patch, current, &sources, &effective_mappings)? {
                 Some(point) => (point, point),
                 None => compensation_range(document, &target, &restored, current, &sources, &edits, &effective_mappings)?,
@@ -2199,7 +2234,7 @@ fn finish_intent(
         // The frozen generation and the exact on-disk bytes have been checked.
         // A manual takeover accepts the user's current text. Never apply a
         // proposal, rewrite text, or introduce a separate undo step on save.
-        let mut accepted = false;
+        let mut accepted = HashSet::new();
         for change in &mut document.changes {
             if change.origin == "ai" && change.application == "applied"
                 && matches!(change.decision.as_str(), "pending" | "conflict")
@@ -2207,10 +2242,13 @@ fn finish_intent(
                 change.decision = "accepted".into();
                 change.version = next_counter(document.review_revision)?;
                 change.last_event_id = next_counter(document.last_event_id)?;
-                accepted = true;
+                accepted.insert(change.id.clone());
             }
         }
-        if accepted {
+        if !accepted.is_empty() {
+            if !intent.history_projections.is_empty() {
+                resource_history::bind_saved_decisions(document, &accepted);
+            }
             document.review_revision = next_counter(document.review_revision)?;
         }
     }

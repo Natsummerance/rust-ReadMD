@@ -497,6 +497,62 @@ fn durable_api_real_windows_exclusive_file_lock_preserves_original_and_draft() {
 }
 
 #[test]
+fn foreground_save_keeps_accepted_ai_when_undo_only_moves_its_anchor() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = app(root.path());
+    let file = root.path().join("anchors.md");
+    std::fs::write(&file, "😀表格\n原文\n原文").unwrap();
+    let initial = open(&runtime, &file);
+    let proposed = mutate(&runtime, &initial, "proposal", "propose", json!({"origin":"ai",
+        "edits":[source_edit(&initial,"原文","修改",1)]}));
+    let shifted = mutate(&runtime, &proposed, "table", "edit", json!({"origin":"editor",
+        "edits":[source_edit(&proposed,"表格","更长的表格",0)]}));
+    assert_eq!(shifted["changes"][0]["decision"], "pending");
+    let mut request = save_body(&file, &shifted);
+    request["review_session"]["accept_saved_ai"] = json!(true);
+    let (status, saved) = api(&runtime, "/api/save", &request);
+    assert_eq!(status, 200, "{saved}");
+    drop(runtime);
+    let runtime = app(root.path());
+    let mut head = open(&runtime, &file);
+    for (action, expected) in [("undo", &proposed), ("redo", &shifted)] {
+        head = mutate(&runtime, &head, action, action, json!({}));
+        assert_eq!(head["content"], expected["content"]);
+        let change = &head["changes"][0];
+        for key in ["id", "from", "to"] {
+            assert_eq!(change[key], expected["changes"][0][key]);
+        }
+        assert_eq!(change["decision"], "accepted");
+        assert_eq!(change["saved"], true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "\u{feff}😀更长的表格\r\n原文\r\n修改");
+    }
+}
+
+#[test]
+fn saved_approval_does_not_cover_a_different_manual_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = app(root.path());
+    let file = root.path().join("manual.md");
+    std::fs::write(&file, "原句").unwrap();
+    let source = open(&runtime, &file);
+    let mut head = mutate(&runtime, &source, "proposal", "propose", json!({"origin":"ai",
+        "edits":[source_edit(&source,"原句","改写",0)]}));
+    for (from, to) in [("改写", "初稿"), ("初稿", "定稿")] {
+        head = mutate(&runtime, &head, to, "edit", json!({"origin":"editor",
+            "edits":[source_edit(&head,from,to,0)]}));
+    }
+    let mut request = save_body(&file, &head);
+    request["review_session"]["accept_saved_ai"] = json!(true);
+    let (status, saved) = api(&runtime, "/api/save", &request);
+    assert_eq!(status, 200, "{saved}");
+    let undo = mutate(&runtime, &saved["review"], "undo", "undo", json!({}));
+    assert_eq!(undo["content"], "初稿");
+    assert_eq!(undo["changes"][0]["decision"], "conflict");
+    assert_ne!(undo["changes"][0]["saved"], true);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "\u{feff}定稿");
+}
+
+#[test]
 fn foreground_save_accepts_only_written_ai_and_keeps_text_undoable_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let runtime = app(root.path());

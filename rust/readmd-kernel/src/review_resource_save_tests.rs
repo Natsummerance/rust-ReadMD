@@ -51,6 +51,39 @@ fn input(root: &Path, content: &str) -> (PathBuf, PathBuf) {
 }
 
 #[test]
+fn foreground_copy_reopens_with_accepted_review_and_reversible_image_history() {
+    let root = tempfile::tempdir().unwrap();
+    let app = runtime(root.path());
+    let raw = "![图](image.svg)\n\n甲\n\n尾部";
+    let (file, dest) = input(root.path(), raw);
+    let image = b"<svg xmlns='http://www.w3.org/2000/svg'><circle r='5'/></svg>";
+    std::fs::write(file.parent().unwrap().join("image.svg"), image).unwrap();
+    let original = std::fs::read(&file).unwrap();
+    let first = open(&app, &file);
+    let pending = mutate(&app, &first, "propose", json!({"origin":"ai","edits":[at(raw,"尾部",0,"结尾")]}));
+    let moved = mutate(&app, &pending, "edit", json!({"origin":"editor","edits":[at(raw,"甲",0,"甲乙")]}));
+    let target = dest.join("新身份.md");
+    let mut request = body(&file, &moved);
+    request["review_session"]["accept_saved_ai"] = json!(true);
+    let response = save_document_copy(&app, &request, target.to_str().unwrap()).unwrap();
+    assert_eq!(response.status, 200);
+    let bytes = std::fs::read(&target).unwrap();
+    drop(app);
+    let app = runtime(root.path());
+    let mut head = open(&app, &target);
+    for (action, suffix) in [("undo","甲\n\n结尾"), ("redo","甲乙\n\n结尾")] {
+        head = mutate(&app, &head, action, json!({}));
+        let text = head["content"].as_str().unwrap();
+        assert!(text.ends_with(suffix));
+        assert_eq!(image_bytes(text, &dest), vec![image.to_vec()]);
+        assert_eq!(head["changes"][0]["decision"], "accepted");
+        assert_eq!(head["changes"][0]["saved"], true);
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn hidden_image_move_reopens_withdraws_and_keeps_original_bytes_and_identity_separate() {
     let root = tempfile::tempdir().unwrap(); let app = runtime(root.path());
     let raw = "😀\n\n![原图](illustration.svg)\n\n重复。\n\n重复。\n";

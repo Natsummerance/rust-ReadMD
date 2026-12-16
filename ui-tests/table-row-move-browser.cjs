@@ -219,7 +219,11 @@ async function exerciseEditor() {
     await page.locator('#edit-save').click();
     await until(() => fs.readFileSync(fixture).equals(physical(deletedColumn)), 'save structural edits with BOM and CRLF');
     await until(() => page.evaluate(() => !state.editing), 'save exits editor');
-    report.checks.push('Numeric sorts keep ties stable and blanks last, then column edits preserve exact rich Markdown, the duplicate table and the outside review');
+    const savedOutside = { ...outside, decision: 'accepted' };
+    const saved = await review();
+    assertOutsideReview(saved, savedOutside);
+    assert.equal(saved.changes.find(change => change.id === outside.id).saved, true);
+    report.checks.push('Numeric sorts keep ties stable and blanks last. Column edits preserve both tables and Save accepts the written outside edit');
 
     const bareFile = path.join(owned.documents, '无外侧管道.md');
     const bare = '  项目 | 数值\n  :--- | ---:\n  第一 | 10\n  第二 | 2\n  第三 | 5';
@@ -251,7 +255,7 @@ async function exerciseEditor() {
     await cancel.click();
     report.checks.push('A bare table receives the outer pipes needed for a blank last column, and a real external file write blocks every column action');
     assert.deepEqual(owned.errors, []);
-    return { profile: owned.profile, documents: owned.documents, fixture, outside, documentId: final.document_id, oldPid: owned.host.pid };
+    return { profile: owned.profile, documents: owned.documents, fixture, outside: savedOutside, documentId: final.document_id, oldPid: owned.host.pid };
   } finally { await owned.close(); }
 }
 

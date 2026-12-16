@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "release": "0.0.7",
+  "release": "0.0.8",
   "formal_support": [
     {
       "id": "windows-x64",
@@ -11,7 +11,7 @@
         "portable"
       ],
       "native_backend": "WebView2",
-      "status": "ci-runtime-tested"
+      "status": "ci-built"
     },
     {
       "id": "macos-x64",
@@ -33,7 +33,7 @@
         "dmg"
       ],
       "native_backend": "WKWebView",
-      "status": "ci-built-published-native-smoke-tested"
+      "status": "ci-built"
     },
     {
       "id": "linux-x64",
@@ -44,7 +44,7 @@
         "tar.gz"
       ],
       "native_backend": "GTK3 / WebKitGTK 4.1",
-      "status": "ci-runtime-tested"
+      "status": "ci-built"
     },
     {
       "id": "linux-arm64",
@@ -197,8 +197,8 @@
     "release_blocked_until_complete": false,
     "full_capability_certification_blocked_until_complete": true,
     "scoped_release": {
-      "version": "0.0.7",
-      "scope": "docs/reviews/readmd-v007-published-2026-11-19.md",
+      "version": "0.0.8",
+      "scope": "RELEASE_NOTES.md",
       "candidate_evidence_required": true,
       "native_evidence_not_inferred_from_build": true,
       "deferred_version": null,

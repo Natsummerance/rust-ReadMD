@@ -549,6 +549,38 @@ pub(super) fn attach(
     }
     Ok(())
 }
+// The attached chains were verified against the pre-commit review state.
+// Saving changes that state without adding an undo step. Bind each reachable
+// projection to the new input, stopping each approval at its first real edit.
+pub(super) fn bind_saved_decisions(document: &mut Document, accepted: &HashSet<String>) {
+    let head = changes_revision(&document.changes);
+    for stack in [&mut document.undo, &mut document.redo] {
+        let mut revision = head.clone();
+        let mut carried = accepted.clone();
+        for action in stack.iter_mut().rev() {
+            let Some(proof) = action.resource_projection.as_mut() else { break };
+            proof.changes_revision = revision;
+            for patch in &action.patches {
+                if carried.contains(&patch.id) && !patch.only_moves_anchor(&action.edits) {
+                    carried.remove(&patch.id);
+                }
+            }
+            if carried.is_empty() {
+                break;
+            }
+            for change in &mut proof.changes {
+                if carried.contains(&change.id) && change.origin == "ai"
+                    && change.application == "applied"
+                    && matches!(change.decision.as_str(), "pending" | "conflict")
+                {
+                    change.decision = "accepted".into();
+                }
+            }
+            revision = changes_revision(&proof.changes);
+        }
+    }
+}
+
 pub(super) fn compensate_projection(
     document: &mut Document,
     projection: &CompensationProjection,

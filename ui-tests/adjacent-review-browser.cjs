@@ -43,12 +43,9 @@ async function run() {
     assert.equal(proposed.content, pending);
     assert.equal(proposed.changes.length, 4);
     assert(await visible(pending));
-    await page.keyboard.press('Control+s');
-    await until(() => fs.readFileSync(fixture).equals(physical(pending)), 'explicit pending save');
-    await until(async () => (await review())?.saved_revision === proposed.revision, 'pending save receipt');
-    assert(await visible(pending));
-    assert((await review()).changes.every(change => change.decision === 'pending'));
-    check('Save retains all four pending items and BOM/CRLF');
+    assert(proposed.changes.every(change => change.decision === 'pending'));
+    assert.deepEqual(fs.readFileSync(fixture), physical(source));
+    check('All four adjacent edits remain reviewable before Save, leaving the file untouched');
 
     await page.evaluate(() => {
       window.__withdrawalEdits = [];
@@ -60,7 +57,7 @@ async function run() {
     const withdrawn = await review();
     assert(withdrawn.changes.every(change => change.decision === 'withdrawn' && change.current === change.original));
     assert.deepEqual(await page.evaluate(() => window.__withdrawalEdits), [restore]);
-    assert.deepEqual(fs.readFileSync(fixture), physical(pending));
+    assert.deepEqual(fs.readFileSync(fixture), physical(source));
     check('One click withdraws both groups and projects exact disjoint coordinates');
 
     assert(await page.evaluate(() => ReadMDReview.history(false)));
@@ -71,10 +68,30 @@ async function run() {
     assert(await page.evaluate(() => ReadMDReview.history(true)));
     await until(() => visible(source), 'one redo restores withdrawal');
     assert.deepEqual(anchors(await review()), anchors(withdrawn));
+    assert.deepEqual(fs.readFileSync(fixture), physical(source));
+    check('Undo and redo preserve the adjacent edit identities without writing the file');
+
+    assert(await page.evaluate(() => ReadMDReview.history(false)));
+    await until(() => visible(pending), 'restore pending edits before saving');
+    assert.deepEqual(anchors(await review()), anchors(proposed));
+    await page.keyboard.press('Control+s');
+    await until(() => fs.readFileSync(fixture).equals(physical(pending)), 'explicit save with BOM and CRLF');
+    await until(async () => {
+      const snapshot = await review();
+      return snapshot.saved_revision === snapshot.revision && snapshot.changes.length === 4 &&
+        snapshot.changes.every(change => change.decision === 'accepted' && change.saved);
+    }, 'save accepts exactly the four written changes');
+    assert(await visible(pending));
+    await until(async () => await page.locator('.cm-review-block,.review-block-actions').count() === 0, 'saved decorations removed');
+    check('Keyboard Save accepts written AI edits and keeps the editor open');
+
+    assert(await page.evaluate(() => ReadMDReview.history(false)));
+    await until(() => visible(source), 'one undo after save restores the original text');
+    assert.deepEqual(fs.readFileSync(fixture), physical(pending));
     await page.locator('#edit-save').click();
     await until(() => fs.readFileSync(fixture).equals(physical(source)), 'write original bytes');
     await until(() => page.evaluate(() => !state.editing), 'save button returns to reader');
-    check('Undo, redo and Save preserve identities, bytes and editor exit');
+    check('Undo after save does not write until the Save button restores the original bytes and exits');
     assert.equal(report.inferenceRequests, 0);
     assert.deepEqual(host.errors, []);
   } finally { await host.close(); }
